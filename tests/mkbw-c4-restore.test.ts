@@ -1522,7 +1522,7 @@ describe('RG7 start check, profile gate, cannotWrite, noBackup (V44-5), invalidF
   }, 30000);
 
   it('cannotWrite: MT/TGL/END/UNKNOWN differing -> refused with 0 write frames; equal -> skipped and succeeds', async () => {
-    const { device, mkbw, mock, backup } = await connectAndEnable('g60');
+    const { device, sync, mkbw, mock, backup } = await connectAndEnable('g60');
     const k0 = device.keys[0];
     const cell = `${k0.row},${k0.col}`;
     const expectedLabel = tr('mkbw.restore.jobAdvanced', { keys: device.legend(k0) });
@@ -1549,12 +1549,46 @@ describe('RG7 start check, profile gate, cannotWrite, noBackup (V44-5), invalidF
     const fileEq = structuredClone(backup);
     setBackupAdvanced(fileEq, cell, equalRec);
     const origGetAdv = mock.getAdvanced.bind(mock);
-    vi.spyOn(mock, 'getAdvanced').mockImplementation(async (pos) => {
+    const advSpy = vi.spyOn(mock, 'getAdvanced').mockImplementation(async (pos) => {
       if (pos.row === k0.row && pos.col === k0.col) return structuredClone(equalRec);
       return origGetAdv(pos);
     });
     const resEq = await mkbw.restoreFromFile(fileEq);
     expect(resEq.ok, resEq.message).toBe(true);
+    advSpy.mockRestore();
+
+    // R159-8: for a local baseline restore, differing MT/TGL/END/UNKNOWN are skipped and named while other edits restore.
+    const kbKey = mkbw.activeKbKey!;
+    const storedRec = JSON.parse(localStorage.getItem(`${MKBW_RECORD_PREFIX}${kbKey}`)!) as MkbwRecord;
+    const backupKey = `${MKBW_BACKUP_PREFIX}${storedRec.baselines[0]}`;
+    const origBaselineStr = localStorage.getItem(backupKey)!;
+    const keymap = useKeymapStore();
+    const k1 = device.keys[1];
+    const origCode1 = await mock.getKeycode(k1, 0);
+    const altCode1 = origCode1 === 0x05 ? 0x06 : 0x05;
+    try {
+      for (const rec of neverRecs) {
+        const modBaseline = structuredClone(backup);
+        setBackupAdvanced(modBaseline, cell, rec);
+        localStorage.setItem(backupKey, JSON.stringify(modBaseline));
+        await keymap.load(true);
+        keymap.applyKeycode([k1.id], altCode1);
+        await sync.flush();
+        clearToasts();
+
+        const start = mock.frameLog.length;
+        const res = await mkbw.restoreFromBaseline(0);
+        expect(res.ok, `baseline ${rec.type}: ${res.message}`).toBe(true);
+        expect(res.message, `baseline ${rec.type}`).toBe(
+          `${tr('mkbw.restore.done', { n: 1 })} ${tr('mkbw.restore.skipped', { what: expectedLabel })}`,
+        );
+        expect(writeFramesSince(mock, start).filter((f) => f[0] === FAMILY.ADVANCED && f[1] === 0x02), `baseline ${rec.type}`).toHaveLength(0);
+        expect(await mock.getKeycode(k1, 0), `baseline ${rec.type}`).toBe(origCode1);
+        expect(useToast().items.value.at(-1)?.kind, `baseline ${rec.type}`).toBe('warn');
+      }
+    } finally {
+      localStorage.setItem(backupKey, origBaselineStr);
+    }
   });
 
   it('noBackup (V44-5) & invalidFile (RG7-10): missing, non-JSON, schema-failing local baseline and invalid picked file', async () => {

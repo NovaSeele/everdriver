@@ -1244,7 +1244,7 @@ export function buildPlanA(
       });
     } else if (src.type === 'SOCD' || src.type === 'RS') {
       const resolved = resolveWritablePair(src, source.advanced);
-      if (!resolved) continue; // Refused by `findNeverWritten` before any write.
+      if (!resolved) continue; // Refused by `findNeverWritten` (file) or skipped by `listNeverWritten` (local) before Plan A.
       visitedPairs.add(cell);
       visitedPairs.add(resolved.partnerCell);
       const curPartner = read.advanced.get(resolved.partnerCell);
@@ -1403,49 +1403,130 @@ export function buildPhaseVerifyReads(jobs: readonly (RestoreJob | null | undefi
   return reads;
 }
 
-// ------------------------------------------------------------------ 4. Pre-checks (v6.44b §14.12, V44-1)
+// ------------------------------------------------------------------ 4. Pre-checks & local skips (§14.12, R159-8, R159-9)
 
-/** Descriptor version of `findNeverWritten` (DESIGN v6.49b F-V649b-2). */
+export interface NeverWrittenItem {
+  cells: string[];
+  labelMsg: MessageDesc;
+}
+
+interface NeverWrittenHit {
+  cell: string;
+  pos: KeyPos;
+  partnerCell: string | null;
+  partnerPos: KeyPos | null;
+  boardUnknown: boolean;
+  isClear: boolean;
+}
+
+function pairedBackInSource(
+  cell: string,
+  src: AdvancedRecord,
+  all: ReadonlyMap<string, AdvancedRecord>,
+): { cell: string; pos: KeyPos } | null {
+  if (src.type !== 'SOCD' && src.type !== 'RS') return null;
+  const partnerCell = `${src.pairedRow},${src.pairedCol}`;
+  if (partnerCell === cell) return null;
+  const partner = all.get(partnerCell);
+  if (
+    !partner
+    || (partner.type !== 'SOCD' && partner.type !== 'RS')
+    || partner.pairedRow !== src.row
+    || partner.pairedCol !== src.col
+  ) return null;
+  return { cell: partnerCell, pos: { row: src.pairedRow, col: src.pairedCol } };
+}
+
+function scanNeverWritten(
+  source: RestoreProfileData,
+  read: RestoreProfileData,
+): NeverWrittenHit[] {
+  const hits: NeverWrittenHit[] = [];
+  const visited = new Set<string>();
+
+  for (const cell of [...source.advanced.keys()].sort(compareTupleKeys)) {
+    if (visited.has(cell)) continue;
+    const src = source.advanced.get(cell)!;
+    const cur = read.advanced.get(cell);
+    if (cur && advancedRecordEqual(src, cur)) continue;
+
+    const boardUnknown = cur?.type === 'UNKNOWN';
+    const unwritableType = src.type === 'MT' || src.type === 'TGL' || src.type === 'END' || src.type === 'UNKNOWN';
+    const unwritablePair = (src.type === 'SOCD' || src.type === 'RS')
+      && resolveWritablePair(src, source.advanced) === null;
+    if (!boardUnknown && !unwritableType && !unwritablePair) continue;
+
+    const partner = (boardUnknown || unwritablePair)
+      ? pairedBackInSource(cell, src, source.advanced)
+      : null;
+    visited.add(cell);
+    if (partner) visited.add(partner.cell);
+    hits.push({
+      cell,
+      pos: { row: src.row, col: src.col },
+      partnerCell: partner?.cell ?? null,
+      partnerPos: partner?.pos ?? null,
+      boardUnknown,
+      isClear: src.type === 'NONE',
+    });
+  }
+  return hits;
+}
+
+/**
+ * Lists every differing record the app never writes (§14.13: advanced types 3–5, unknown types,
+ * unwritable SOCD/RS pairs, or cells whose board record now is `UNKNOWN`) for `'restoreLocal'` skips (R159-8).
+ * One item per key, one item per reciprocal pair (both cells covered, visited once); label is always `mkbw.restore.jobAdvanced`.
+ */
+export function listNeverWritten(
+  source: RestoreProfileData,
+  read: RestoreProfileData,
+  opts?: RestorePlanOptions,
+): NeverWrittenItem[] {
+  const keyLegend = makeLegendLookup(opts);
+  return scanNeverWritten(source, read).map((hit) => {
+    if (!hit.partnerCell || !hit.partnerPos) {
+      return {
+        cells: [hit.cell],
+        labelMsg: msg('mkbw.restore.jobAdvanced', { keys: keyLegend(hit.pos) }),
+      };
+    }
+    const swap = compareTupleKeys(hit.partnerCell, hit.cell) < 0;
+    const firstCell = swap ? hit.partnerCell : hit.cell;
+    const secondCell = swap ? hit.cell : hit.partnerCell;
+    const firstPos = swap ? hit.partnerPos : hit.pos;
+    const secondPos = swap ? hit.pos : hit.partnerPos;
+    return {
+      cells: [firstCell, secondCell],
+      labelMsg: msg('mkbw.restore.jobAdvanced', { keys: `${keyLegend(firstPos)} + ${keyLegend(secondPos)}` }),
+    };
+  });
+}
+
+/** Descriptor version of `findNeverWritten` (DESIGN v6.49b F-V649b-2; used to refuse picked files whole). */
 export function findNeverWrittenDesc(
   source: RestoreProfileData,
   read: RestoreProfileData,
   opts?: RestorePlanOptions,
 ): MessageDesc | null {
+  const hit = scanNeverWritten(source, read)[0];
+  if (!hit) return null;
   const keyLegend = makeLegendLookup(opts);
-
-  for (const cell of [...source.advanced.keys()].sort(compareTupleKeys)) {
-    const src = source.advanced.get(cell)!;
-    const cur = read.advanced.get(cell);
-    if (cur && advancedRecordEqual(src, cur)) continue;
-
-    if (cur?.type === 'UNKNOWN') {
-      const key = src.type === 'NONE' ? 'mkbw.restore.jobAdvancedClear' : 'mkbw.restore.jobAdvanced';
-      return msg(key, { keys: keyLegend({ row: src.row, col: src.col }) });
-    }
-    if (src.type === 'MT' || src.type === 'TGL' || src.type === 'END' || src.type === 'UNKNOWN') {
-      return msg('mkbw.restore.jobAdvanced', { keys: keyLegend({ row: src.row, col: src.col }) });
-    }
-    if (src.type === 'SOCD' || src.type === 'RS') {
-      if (resolveWritablePair(src, source.advanced) !== null) continue;
-      const first: KeyPos = { row: src.row, col: src.col };
-      const partnerCell = `${src.pairedRow},${src.pairedCol}`;
-      const partner = partnerCell !== cell ? source.advanced.get(partnerCell) : undefined;
-      const pointsBack = partner !== undefined
-        && (partner.type === 'SOCD' || partner.type === 'RS')
-        && partner.pairedRow === src.row && partner.pairedCol === src.col;
-      const keysText = pointsBack
-        ? `${keyLegend(first)} + ${keyLegend({ row: src.pairedRow, col: src.pairedCol })}`
-        : keyLegend(first);
-      return msg('mkbw.restore.jobAdvanced', { keys: keysText });
-    }
+  if (hit.boardUnknown) {
+    const key = hit.isClear ? 'mkbw.restore.jobAdvancedClear' : 'mkbw.restore.jobAdvanced';
+    return msg(key, { keys: keyLegend(hit.pos) });
   }
-  return null;
+  const keys = hit.partnerPos
+    ? `${keyLegend(hit.pos)} + ${keyLegend(hit.partnerPos)}`
+    : keyLegend(hit.pos);
+  return msg('mkbw.restore.jobAdvanced', { keys });
 }
 
 /**
  * Finds the first record of a type the app never writes (§14.13: advanced types 3–5, unknown types,
  * or a SOCD/RS pair the app cannot write, or an undecodable `UNKNOWN` record on the board) that
- * DIFFERS between `source` and `read`, run after phase 1, on plan A's read (v6.44b, V44-1).
+ * DIFFERS between `source` and `read`, run after phase 1 on plan A's read for picked-file restores
+ * (`restoreFile`; local restores skip them via `listNeverWritten`, R159-8).
  * Returns its job label (for `mkbw.restore.cannotWrite`), or `null`.
  */
 export function findNeverWritten(
@@ -1595,6 +1676,72 @@ export function splitUnwritable(
       || job.payloads.some((payload) => checkGenericWrite(payload, facts, features, 'restoreLocal', source, addressFailures) !== null);
     if (unwritable) skipped.push(job);
     else kept.push(job);
+  }
+  return { jobs: kept, skipped };
+}
+
+function advancedJobCells(job: RestoreJob): string[] {
+  if (job.kind !== 'advanced') return [];
+  return job.op === 'socd' || job.op === 'rs'
+    ? [`${job.first.row},${job.first.col}`, `${job.second.row},${job.second.col}`]
+    : [`${job.pos.row},${job.pos.col}`];
+}
+
+function pairedWithAnyNow(
+  cell: string,
+  cells: ReadonlySet<string>,
+  advanced: ReadonlyMap<string, AdvancedRecord>,
+): boolean {
+  const rec = advanced.get(cell);
+  if (rec && (rec.type === 'SOCD' || rec.type === 'RS')) {
+    const partner = `${rec.pairedRow},${rec.pairedCol}`;
+    if (partner !== cell && cells.has(partner)) return true;
+  }
+  for (const s of cells) {
+    if (s === cell) continue;
+    const sr = advanced.get(s);
+    if (sr && (sr.type === 'SOCD' || sr.type === 'RS') && `${sr.pairedRow},${sr.pairedCol}` === cell) {
+      return true;
+    }
+  }
+  return false;
+}
+
+/**
+ * R159-9: skips any non-`verifyOnly` advanced job whose cell is paired on the keyboard NOW (`read.advanced`,
+ * SOCD/RS pointer in either direction) with an already-skipped cell, repeating until nothing changes so a
+ * restore never leaves half a pair on the keyboard. Non-advanced jobs and `verifyOnly` jobs always stay.
+ */
+export function skipPairedNow(
+  jobs: readonly RestoreJob[],
+  skippedCells: Iterable<string>,
+  read: RestoreProfileData,
+): { jobs: RestoreJob[]; skipped: RestoreJob[] } {
+  const blocked = new Set<string>(skippedCells);
+  if (blocked.size === 0 || jobs.length === 0) {
+    return { jobs: [...jobs], skipped: [] };
+  }
+  const skippedIdx = new Set<number>();
+  let changed = true;
+  while (changed) {
+    changed = false;
+    for (let i = 0; i < jobs.length; i++) {
+      if (skippedIdx.has(i)) continue;
+      const job = jobs[i];
+      if (job.kind !== 'advanced' || job.verifyOnly) continue;
+      const cells = advancedJobCells(job);
+      if (!cells.some((c) => pairedWithAnyNow(c, blocked, read.advanced))) continue;
+      skippedIdx.add(i);
+      for (const c of cells) blocked.add(c);
+      changed = true;
+    }
+  }
+  if (skippedIdx.size === 0) return { jobs: [...jobs], skipped: [] };
+  const kept: RestoreJob[] = [];
+  const skipped: RestoreJob[] = [];
+  for (let i = 0; i < jobs.length; i++) {
+    if (skippedIdx.has(i)) skipped.push(jobs[i]);
+    else kept.push(jobs[i]);
   }
   return { jobs: kept, skipped };
 }

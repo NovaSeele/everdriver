@@ -33,9 +33,9 @@ import type { MessageDesc, StoredMessage } from '../lib/readErrorText';
 import {
   buildPhase1, buildPhaseFrames, buildPhaseVerifyReads, buildPlanA, buildPlanB, buildRestoreSource, buildRgbSleep,
   compareAfterRestore, findNeverWrittenDesc, identityFromBackup, identityMismatch, isOtherModeEntry, jobTargets,
-  journalBeforeUsable, normalizeBackupSource, normalizeJournalSource, otherModeTargetCounts, partitionJournalByMode,
-  perfTuningEqual, precheckFile, pruneSourceLedPages, restoreLimitKey, settleAfterRestoreLedPages, splitUnwritable,
-  validateBackupFile, withoutTargets,
+  journalBeforeUsable, listNeverWritten, normalizeBackupSource, normalizeJournalSource, otherModeTargetCounts,
+  partitionJournalByMode, perfTuningEqual, precheckFile, pruneSourceLedPages, restoreLimitKey,
+  settleAfterRestoreLedPages, skipPairedNow, splitUnwritable, validateBackupFile, withoutTargets,
 } from '../lib/mkbwRestore';
 import { fitRestoreSource } from '../lib/genericFit';
 import {
@@ -44,7 +44,7 @@ import {
 } from '../lib/switchRecord';
 import type { SwitchRC, SwitchRecordCells, SwitchRecordFile } from '../lib/switchRecord';
 import type {
-  JournalSourceContext, RestoreIdentity, RestoreJob, RestorePlanOptions, RestoreProfileData,
+  JournalSourceContext, NeverWrittenItem, RestoreIdentity, RestoreJob, RestorePlanOptions, RestoreProfileData,
 } from '../lib/mkbwRestore';
 import { useToast } from '../components/ui/toast';
 import { recoveryToastAction } from '../lib/mkbwRoute';
@@ -5892,6 +5892,7 @@ export const useMkbwStore = defineStore('mkbw', () => {
     step: { key: MessageKey },
     modeFollow: { mode: number | null },
     deferReload: { value: boolean },
+    hadSkipped: { value: boolean },
   ): Promise<RestoreResult> {
     step.key = 'mkbw.restore.phasePlanA';
     const startActiveProfile = device.activeProfile;
@@ -6098,7 +6099,7 @@ export const useMkbwStore = defineStore('mkbw', () => {
     const readProfileCheck = hasProfileData || ranPhase1;
     const needsProfileOrRgbRead = readProfileCheck || source.rgbSleep !== null;
 
-    // Step 8: Plan A's read + findNeverWritten + WR4 file precheckFile (v6.44b V44-1, v6.50 §14.12.1 step 4).
+    // Step 8: Plan A's read + never-written refusal (file) or skip (local) + local split/pair skip or WR4 file precheckFile (R159-8/9, v6.50 §14.12.1 step 4).
     step.key = 'mkbw.restore.phasePlanA';
     if (!isSessionLive()) return lostResult(msg('mkbw.restore.phasePlanA'));
     let planARead: RestoreProfileData;
@@ -6190,17 +6191,32 @@ export const useMkbwStore = defineStore('mkbw', () => {
       forceTargets,
     };
 
-    const neverMsg = findNeverWrittenDesc(source, planARead, planOpts);
-    if (neverMsg !== null) {
-      return restoreResultOf(false, msg('mkbw.restore.cannotWrite', { what: neverMsg }));
+    let neverWritten: NeverWrittenItem[] = [];
+    if (mode === 'restoreFile') {
+      const neverMsg = findNeverWrittenDesc(source, planARead, planOpts);
+      if (neverMsg !== null) {
+        return restoreResultOf(false, msg('mkbw.restore.cannotWrite', { what: neverMsg }));
+      }
+    } else {
+      neverWritten = listNeverWritten(source, planARead, planOpts);
+      if (neverWritten.length > 0) {
+        const neverTargets = neverWritten.flatMap((item) => item.cells.map((c) => `adv:${c}`));
+        source = withoutTargets(source, neverTargets);
+        rawSource = withoutTargets(rawSource, neverTargets);
+      }
     }
 
     let planAJobs = buildPlanA(source, planARead, planOpts);
     let rgbJob = buildRgbSleep(source, planARead);
-    const skippedJobs: RestoreJob[] = [];
+    const skippedItems: Array<{ labelMsg: MessageDesc }> = [];
+    const skippedLabelOf = (job: RestoreJob): MessageDesc => (
+      job.kind === 'advanced' && job.op === 'clear'
+        ? msg('mkbw.restore.jobAdvanced', job.labelMsg.params)
+        : job.labelMsg
+    );
     const dropSkipped = (jobs: readonly RestoreJob[]): void => {
       if (jobs.length === 0) return;
-      skippedJobs.push(...jobs);
+      for (const job of jobs) skippedItems.push({ labelMsg: skippedLabelOf(job) });
       const targets = jobs.flatMap(jobTargets);
       source = withoutTargets(source, targets);
       rawSource = withoutTargets(rawSource, targets);
@@ -6209,24 +6225,48 @@ export const useMkbwStore = defineStore('mkbw', () => {
     // R159-7: an area with an unknown LED flag is never written, from a picked file either.
     const pf = profileFactsReady.value ? profileFacts.value : null;
     const oddLedAreas = pf && pf.profile === restoreProfile ? pf.oddLedFlagAreas : null;
-    if (oddLedAreas && oddLedAreas.size > 0) {
-      const isOddLed = (job: RestoreJob): boolean => job.kind === 'ledPage' && !job.verifyOnly && oddLedAreas.has(job.area);
-      dropSkipped(planAJobs.filter(isOddLed));
-      planAJobs = planAJobs.filter((job) => !isOddLed(job));
-    }
+    const isOddLed = (job: RestoreJob): boolean =>
+      Boolean(oddLedAreas && oddLedAreas.size > 0 && job.kind === 'ledPage' && !job.verifyOnly && oddLedAreas.has(job.area));
 
     if (mode === 'restoreLocal') {
-      const splitA = splitUnwritable(planAJobs, planAFacts, ALL_WRITE_KIND_SET, restoreSource, t.addressFailures);
+      const oddLedSet = new Set(planAJobs.filter(isOddLed));
+      const splitA = splitUnwritable(
+        oddLedSet.size > 0 ? planAJobs.filter((job) => !oddLedSet.has(job)) : planAJobs,
+        planAFacts, ALL_WRITE_KIND_SET, restoreSource, t.addressFailures,
+      );
+      const skippedASet = new Set<RestoreJob>([...oddLedSet, ...splitA.skipped]);
+      const planASkipped = skippedASet.size > 0 ? planAJobs.filter((job) => skippedASet.has(job)) : [];
       planAJobs = splitA.jobs;
-      const splitRgb = rgbJob
-        ? splitUnwritable([rgbJob], planAFacts, ALL_WRITE_KIND_SET, restoreSource, t.addressFailures)
-        : null;
-      if (splitRgb) rgbJob = splitRgb.jobs[0] ?? null;
-      dropSkipped([...splitA.skipped, ...(splitRgb?.skipped ?? [])]);
+
+      // Order: Plan A skips in plan order, never-written items, paired-now jobs, RGB, Plan B.
+      dropSkipped(planASkipped);
+      if (neverWritten.length > 0) skippedItems.push(...neverWritten);
+
+      const skippedAdvCells = [
+        ...neverWritten.flatMap((item) => item.cells),
+        ...planASkipped.filter((job) => job.kind === 'advanced').flatMap(jobTargets).map((tg) => tg.slice(4)),
+      ];
+      if (skippedAdvCells.length > 0) {
+        const paired = skipPairedNow(planAJobs, skippedAdvCells, planARead);
+        planAJobs = paired.jobs;
+        dropSkipped(paired.skipped);
+      }
+
+      if (rgbJob) {
+        const splitRgb = splitUnwritable([rgbJob], planAFacts, ALL_WRITE_KIND_SET, restoreSource, t.addressFailures);
+        rgbJob = splitRgb.jobs[0] ?? null;
+        dropSkipped(splitRgb.skipped);
+      }
+
       for (const cell of loweredAdv) {
         if (!source.advanced.has(cell)) loweredAdv.delete(cell);
       }
     } else if (mode === 'restoreFile') {
+      const oddLedSkipped = planAJobs.filter(isOddLed);
+      if (oddLedSkipped.length > 0) {
+        dropSkipped(oddLedSkipped);
+        planAJobs = planAJobs.filter((job) => !isOddLed(job));
+      }
       const planBPreview = buildPlanB(source, planARead, planOpts);
       const refusal = precheckFile([planAJobs, planBPreview, rgbJob], planAFacts, ALL_WRITE_KIND_SET, t.addressFailures);
       if (refusal !== null) {
@@ -6502,14 +6542,14 @@ export const useMkbwStore = defineStore('mkbw', () => {
     const parts: StoredMessage[] = [];
     if (restoredTargets.size > 0) parts.push(msg('mkbw.restore.done', { n: restoredTargets.size }));
     // Not beside a line that names a value the restore could not put back: "nothing to restore" would contradict it.
-    else if (!switchKept && unusableTargets.size === 0 && otherModeEntries.length === 0 && skippedJobs.length === 0) {
+    else if (!switchKept && unusableTargets.size === 0 && otherModeEntries.length === 0 && skippedItems.length === 0) {
       parts.push(msg('mkbw.restore.nothing'));
     }
-    for (const job of skippedJobs.slice(0, 3)) {
-      parts.push(msg('mkbw.restore.skipped', { what: job.labelMsg }));
+    for (const item of skippedItems.slice(0, 3)) {
+      parts.push(msg('mkbw.restore.skipped', { what: item.labelMsg }));
     }
-    if (skippedJobs.length > 3) {
-      parts.push(msg('mkbw.restore.skippedMore', { k: skippedJobs.length - 3 }));
+    if (skippedItems.length > 3) {
+      parts.push(msg('mkbw.restore.skippedMore', { k: skippedItems.length - 3 }));
     }
     if (loweredKeys.size > 0) parts.push(msg('mkbw.restore.fitted', { k: loweredKeys.size }));
     if (cmp.axisDiffers) parts.push(msg('mkbw.restore.axisDiffers'));
@@ -6517,6 +6557,7 @@ export const useMkbwStore = defineStore('mkbw', () => {
     if (cmp.sensorDiffers) parts.push(msg('mkbw.restore.sensorDiffers'));
     if (unusableTargets.size > 0) parts.push(msg('mkbw.restore.journalUnusable', { m: unusableTargets.size }));
     for (const m of otherModeMessages(otherModeEntries)) parts.push(m);
+    if (skippedItems.length > 0) hadSkipped.value = true;
     return restoreResultOf(true, ...parts);
   }
 
@@ -6559,6 +6600,7 @@ export const useMkbwStore = defineStore('mkbw', () => {
     let reloadAfterSlot = false;
     const modeFollow: { mode: number | null } = { mode: null };
     const deferReload: { value: boolean } = { value: false };
+    const hadSkipped: { value: boolean } = { value: false };
     try {
       // Step 2: wait for any in-flight facts-chain task, then verify session (R-b, pin (e)).
       await waitForFactsRead();
@@ -6586,7 +6628,7 @@ export const useMkbwStore = defineStore('mkbw', () => {
             });
             try {
               return await runRestoreInSlot(
-                req, startTransport, startKbKey, shownSnapshot, isSessionLive, history, step, modeFollow, deferReload,
+                req, startTransport, startKbKey, shownSnapshot, isSessionLive, history, step, modeFollow, deferReload, hadSkipped,
               );
             } catch (err) {
               // v6.45d (C4D-R3): never reject from inside the slot; map to mkbw.restore.stopped + lastErrorDetail.
@@ -6633,7 +6675,7 @@ export const useMkbwStore = defineStore('mkbw', () => {
 
       // Never show a stale session's toast on a newer connection (V44-4).
       if (device.connection === startConn) {
-        useToast().show(result.message, result.ok ? 'success' : 'error');
+        useToast().show(result.message, !result.ok ? 'error' : hadSkipped.value ? 'warn' : 'success');
       }
       return result;
     } finally {

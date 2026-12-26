@@ -1416,6 +1416,7 @@ describe('DESIGN v6.49b: locale-reactive job & history labels', () => {
   type RestoreRowId =
     | 'a-outOfLimit'
     | 'b-cannotWrite'
+    | 'b-baselineSkipped'
     | 'c-startRefusal'
     | 'd-identityMismatch'
     | 'e-deniedInSlot'
@@ -1427,6 +1428,7 @@ describe('DESIGN v6.49b: locale-reactive job & history labels', () => {
   it.each<{ id: RestoreRowId; via: 'card' | 'store' }>([
     { id: 'a-outOfLimit', via: 'card' },
     { id: 'b-cannotWrite', via: 'card' },
+    { id: 'b-baselineSkipped', via: 'card' },
     { id: 'c-startRefusal', via: 'card' },
     { id: 'd-identityMismatch', via: 'card' },
     { id: 'e-deniedInSlot', via: 'store' },
@@ -1506,7 +1508,7 @@ describe('DESIGN v6.49b: locale-reactive job & history labels', () => {
         } else {
           await device.connectGenericMock('g60', { latencyMs: 0 });
           const mock = device.transport as GenericMockTransport;
-          const { baseline } = await waitForAutoWrites(mkbw);
+          const { baseline, backupKey } = await waitForAutoWrites(mkbw);
           await flushPromises();
           await nextTick();
 
@@ -1527,6 +1529,21 @@ describe('DESIGN v6.49b: locale-reactive job & history labels', () => {
             await pickBackupFile(card, file);
             readActual = () => card.get('[data-testid="mkbw-restore-result"]').text();
             expectedInCurrentLocale = () => tr('mkbw.restore.cannotWrite', {
+              what: tr('mkbw.restore.jobAdvanced', { keys: legend0 }),
+            });
+          } else if (id === 'b-baselineSkipped') {
+            const k0 = device.keys[0];
+            const legend0 = device.legend(k0);
+            const modified = structuredClone(baseline);
+            setBackupTgl(modified, k0);
+            expect(backupKey).toBeTruthy();
+            localStorage.setItem(backupKey!, JSON.stringify(modified));
+            await card.get('[data-testid="mkbw-restore-baseline"]').trigger('click');
+            await vi.waitFor(() => expect(card.find('[data-testid="mkbw-restore-result"]').exists()).toBe(true), { timeout: 10000 });
+            await flushPromises();
+            await nextTick();
+            readActual = () => card.get('[data-testid="mkbw-restore-result"]').text();
+            expectedInCurrentLocale = () => tr('mkbw.restore.skipped', {
               what: tr('mkbw.restore.jobAdvanced', { keys: legend0 }),
             });
           } else if (id === 'd-identityMismatch') {
