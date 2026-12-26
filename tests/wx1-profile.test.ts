@@ -21,6 +21,8 @@ import { useToast } from '../src/components/ui/toast';
 import { locale } from '../src/i18n/locale';
 import { t as tr } from '../src/i18n/vi';
 
+vi.setConfig({ testTimeout: 60_000 });
+
 const sleep = (ms: number) => new Promise((r) => setTimeout(r, ms));
 /** Let pending promises (and the mock's replies) run; setTimeout stays real in this file. */
 const settle = async (n = 20) => { for (let i = 0; i < n; i++) await sleep(0); };

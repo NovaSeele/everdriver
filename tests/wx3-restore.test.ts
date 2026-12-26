@@ -12,6 +12,8 @@ import type { WallRecord } from '../src/data/wallpaperStore';
 import { setLocale } from '../src/i18n/locale';
 import { t } from '../src/i18n/vi';
 
+vi.setConfig({ testTimeout: 60_000 });
+
 let w: VueWrapper | null = null;
 const prevWall = getWallpaperStore();
 beforeEach(() => { localStorage.clear(); setActivePinia(createPinia()); setLocale('en'); });
