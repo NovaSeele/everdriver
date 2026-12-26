@@ -138,9 +138,10 @@ describe('pure version comparison, help lookup and startup decisions', () => {
     expect(entryForHelp('0.7.0')).toBeNull();
     expect(entryForHelp('0.9.0')?.version).toBe('0.9.0');
     expect(entryForHelp('0.9.0+20261225')?.items).toHaveLength(4);
-    expect(entryForHelp('0.10.0')?.version).toBe('0.9.0');
-    const withSilentPatch: WhatsNewEntry[] = [{ version: '0.9.1', items: [] }, ...WHATS_NEW];
-    expect(entryForHelp('0.9.1', withSilentPatch)).toBeNull();
+    expect(entryForHelp('0.9.1')).toEqual({ version: '0.9.1', items: ['news.v091.1'] });
+    expect(entryForHelp('0.10.0')?.version).toBe('0.9.1');
+    const withSilentPatch: WhatsNewEntry[] = [{ version: '0.9.2', items: [] }, ...WHATS_NEW];
+    expect(entryForHelp('0.9.2', withSilentPatch)).toBeNull();
   });
 
   it('decideWhatsNew handles new user (M), returning user, corrupt stored value, same version, and downgrade', () => {
@@ -153,6 +154,8 @@ describe('pure version comparison, help lookup and startup decisions', () => {
     expect(decideWhatsNew('0.9.0+20261225', null, true)).toMatchObject({ kind: 'toast', version: '0.9.0' });
     // Old user upgrading from 0.8.2 -> 0.9.0 -> toast.
     expect(decideWhatsNew('0.9.0', '0.8.2', false)).toMatchObject({ kind: 'toast', version: '0.9.0' });
+    // 0.9.0 -> 0.9.1 -> toast.
+    expect(decideWhatsNew('0.9.1', '0.9.0', true)).toMatchObject({ kind: 'toast', version: '0.9.1' });
     // Already seen -> none.
     expect(decideWhatsNew('0.9.0', '0.9.0', true)).toEqual({ kind: 'none' });
     // Stored version newer than running -> say nothing, store nothing.

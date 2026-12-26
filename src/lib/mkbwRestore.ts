@@ -11,7 +11,7 @@ import {
   SOCD_PAIR_MODES,
 } from '../protocol/constants';
 import {
-  encodeClearAdvanced, encodeColors, encodeDks, encodeLightingBase, encodeMpt, encodePalette, encodePerformance,
+  decodeColors, encodeClearAdvanced, encodeColors, encodeDks, encodeLightingBase, encodeMpt, encodePalette, encodePerformance,
   encodeProfileName, encodeRappySnappyPair, encodeSocdPair, le16, mmToUm, storedProfileName, umToMm,
 } from '../protocol/codec';
 import { restoreFrames } from '../protocol/client';
@@ -414,6 +414,25 @@ function validateLedPageValue(raw: unknown, isLast: boolean, path: string): LedR
   return out;
 }
 
+/**
+ * One `05 03` page: the whole reply as hex, and the records of this area in it. The last page of a 6-row matrix has room
+ * for more records than the area has; a keyboard fills the rest with the LEDs next in its memory (the light strip, whose
+ * colours move). Those bytes are not part of the area: they are stored, never compared. A flag other than FF is "not custom".
+ */
+function validateLedPageRecord(raw: unknown, area: number, page: number, isLast: boolean, path: string): MkbwHexRecord<LedRecord[]> | string {
+  if (!isPlainObject(raw)) return path;
+  const kErr = checkExactKeys(raw, HEX_REC_KEYS, path);
+  if (kErr) return kErr;
+  const value = validateLedPageValue(raw.value, isLast, `${path}.value`);
+  if (typeof value === 'string') return value;
+  const bytes = parseStrictHex(raw.hex, REPORT_LENGTH);
+  const headOk = bytes !== null && bytes[0] === FAMILY.LIGHTING && bytes[1] === 0x03 && bytes[2] === area && bytes[3] === page;
+  if (!headOk) return `${path}.hex`;
+  const sent = decodeColors(Uint8Array.from(bytes));
+  const same = value.every((v, i) => v.r === sent[i].r && v.g === sent[i].g && v.b === sent[i].b && v.custom === sent[i].custom);
+  return same ? { value, hex: raw.hex as string } : `${path}.hex`;
+}
+
 function validatePerformance(raw: unknown, path: string): Performance | string {
   if (!isPlainObject(raw)) return path;
   const err = checkExactKeys(raw, PERF_KEYS, path)
@@ -584,11 +603,8 @@ export function validateBackupFile(json: unknown): ValidateBackupResult {
       if (!Array.isArray(rawArea.ledPages) || rawArea.ledPages.length < 1 || rawArea.ledPages.length > MAX_LED_PAGES) return fail(`${ap}.ledPages`);
       const pagesOut: MkbwHexRecord<LedRecord[]>[] = [];
       for (let p = 0; p < rawArea.ledPages.length; p++) {
-        const pageRec = validateHexRecord(
-          rawArea.ledPages[p],
-          `${ap}.ledPages[${p}]`,
-          (v, vp) => validateLedPageValue(v, p === (rawArea.ledPages as unknown[]).length - 1, vp),
-          (v) => [FAMILY.LIGHTING, 0x03, rawArea.area as number, p, ...encodeColors(v)],
+        const pageRec = validateLedPageRecord(
+          rawArea.ledPages[p], rawArea.area, p, p === rawArea.ledPages.length - 1, `${ap}.ledPages[${p}]`,
         );
         if (typeof pageRec === 'string') return fail(pageRec);
         pagesOut.push(pageRec);

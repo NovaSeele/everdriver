@@ -4,10 +4,10 @@
 
 import type { Bytes, Performance, TransportCollection, TransportIdentity } from './types';
 import { BaseTransport, TransportTimeoutError, replyMatches } from './client';
-import { MockTransport } from './mock';
+import { MockTransport, stripTailRecord } from './mock';
 import { encodeLayoutStyleEntry, encodePerformance, le16, mmToUm, read16 } from './codec';
 import {
-  CONFIG_USAGE, CONFIG_USAGE_PAGE, LED_MATRIX_COLS, LED_RECORDS_PER_PACKET, PALETTE_SIZE,
+  CONFIG_USAGE, CONFIG_USAGE_PAGE, LED_MATRIX_COLS, LED_MATRIX_ROWS, LED_RECORDS_PER_PACKET, PALETTE_SIZE,
   RATIO_UNITS, RECEIVER_USAGE_PAGE, REPORT_LENGTH, VENDOR_ID, VENDOR_ID_AULA, VENDOR_ID_WUQUE,
 } from './constants';
 import { PHYSICAL_KEYS } from './layout';
@@ -1033,6 +1033,7 @@ export class GenericMockTransport extends BaseTransport {
   private replyOverride?: (req: readonly number[]) => number[] | null | undefined;
   private open = true;
   private frameCount = 0;
+  private stripTick = 0;
   private deviceInfoReads = 0;
   private protocolVersionReads = 0;
   private hasWritten = false;
@@ -1697,17 +1698,22 @@ export class GenericMockTransport extends BaseTransport {
       if (op === 0x03) {
         const leds = prof.leds.get(area) ?? [];
         const body: number[] = [];
+        // The page where a 6-row matrix ends goes on with the light strip, like a real keyboard.
+        const start = b * LED_RECORDS_PER_PACKET;
+        const tail = leds.length === LED_MATRIX_ROWS * LED_MATRIX_COLS
+          && start < leds.length && start + LED_RECORDS_PER_PACKET > leds.length;
+        if (tail) this.stripTick++;
         for (let i = 0; i < LED_RECORDS_PER_PACKET; i++) {
-          const idx = b * LED_RECORDS_PER_PACKET + i;
+          const idx = start + i;
           const rec = leds[idx];
-          if (!rec) { body.push(0, 0, 0, 0); continue; }
+          if (!rec) { body.push(...(tail ? stripTailRecord(idx - leds.length, this.stripTick) : [0, 0, 0, 0])); continue; }
           if (q.effectColours && rec[3] === 0x00) { body.push(0, 0, 0, 0); continue; }
           body.push(...rec);
         }
         return set([0x05, 0x03, area, b, ...body]);
       }
       if (op === 0x04) {
-        // Exception 3: LED records past the area's count are ignored (stay zeros on read).
+        // Exception 3: LED records past the area's count are ignored (a read never shows them).
         const leds = prof.leds.get(area);
         if (leds) {
           for (let i = 0; i < LED_RECORDS_PER_PACKET; i++) {

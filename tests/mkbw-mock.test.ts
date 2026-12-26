@@ -186,7 +186,7 @@ describe('write emulation: RAM, flash, commit, replug, at-once, 3 exceptions (§
     expect((await m2.getPerformance({ row: 1, col: 0 })).normalPress).toBe(2.0);
   });
 
-  it('drops axis fields outside FW_AXIS and stores past-count LED records as zeros', async () => {
+  it('drops axis fields outside FW_AXIS and ignores past-count LED records', async () => {
     const m = createGenericMock('g60', { latencyMs: 0 });
     await m.getDeviceInfo();
     m.setSupport('generic');
@@ -203,13 +203,14 @@ describe('write emulation: RAM, flash, commit, replug, at-once, 3 exceptions (§
     expect(afterAxis.normalPress).toBe(1.5);
     expect(afterAxis.axisV2Id).toBe(perf.axisV2Id);
 
-    // Past-count LED records on page 8 of 126-LED area (indices 126..134) stay zero
+    // Past-count LED records on page 8 of 126-LED area (indices 126..134) are ignored
     const full15 = Array.from({ length: 15 }, () => ({ r: 255, g: 128, b: 64, custom: true }));
     await rawRequest(m, [0x05, 0x04, 0, 8, ...encodeColors(full15)]);
     const page8Raw = await rawRequest(m, [0x05, 0x03, 0, 8]);
-    // Slot 5 (index 125) is stored, slot 6 (index 126) is zero
+    // Slot 5 (index 125) is stored, slot 6 (index 126) is the light strip: not what was written
     expect(page8Raw[4 + 5 * 4 + 3]).toBe(0xff);
-    expect(Array.from(page8Raw.slice(4 + 6 * 4, 4 + 7 * 4))).toEqual([0, 0, 0, 0]);
+    expect(page8Raw[4 + 6 * 4 + 3]).toBe(0x00);
+    expect(page8Raw[4 + 6 * 4 + 2]).toBe(0xff);
   });
 });
 

@@ -15,7 +15,7 @@ import { encodeLayoutStyleEntry, encodePerformance, le16, mmToUm, read16 } from 
 import { frame, rgb } from '../data/ledPatterns';
 import {
   CONFIG_USAGE, CONFIG_USAGE_PAGE, LED_MATRIX_COLS, PRODUCT_ID_MAX, PRODUCT_ID_PRO, LED_RECORDS_PER_PACKET,
-  LED_STRIP_COUNT, MACRO_ACTIONS_PER_PAGE, RATIO_UNITS, REPORT_LENGTH, VENDOR_ID,
+  LED_MATRIX_ROWS, LED_STRIP_COUNT, MACRO_ACTIONS_PER_PAGE, RATIO_UNITS, REPORT_LENGTH, VENDOR_ID,
 } from './constants';
 import { PHYSICAL_KEYS } from './layout';
 import { FW_AXIS } from './switches';
@@ -271,6 +271,7 @@ export class MockTransport extends BaseTransport {
   private systemMode = 0;
   private pollingRate = 0;
   private rgbSleep = 0;
+  private stripTick = 0;
   private shake = true;
   private calibrating = false;
   /** Keys pressed to the bottom during the running calibration: calibrated when it stops. */
@@ -792,6 +793,10 @@ export class MockTransport extends BaseTransport {
 
   private ledPacket(prof: MockProfile, area: number, packet: number): number[] {
     const leds = prof.leds[area] ?? [];
+    const start = packet * LED_RECORDS_PER_PACKET;
+    const tail = leds.length === LED_MATRIX_ROWS * LED_MATRIX_COLS
+      && start < leds.length && start + LED_RECORDS_PER_PACKET > leds.length;
+    if (tail) this.stripTick++;
     const [open, mode, brightness, speed, direction, paletteIndex] = prof.lightBase[area] ?? [0, 0, 0, 50, 0, 0];
     const pal = paletteIndex > 0 ? (prof.palette[area] ?? []).slice(paletteIndex * 4, paletteIndex * 4 + 3) : null; // B, G, R
     const now = Date.now() / 1000;
@@ -801,7 +806,7 @@ export class MockTransport extends BaseTransport {
     for (let i = 0; i < LED_RECORDS_PER_PACKET; i++) {
       const idx = packet * LED_RECORDS_PER_PACKET + i;
       const rec = leds[idx];
-      if (!rec) { out.push(0, 0, 0, 0); continue; }
+      if (!rec) { out.push(...(tail ? stripTailRecord(idx - leds.length, this.stripTick) : [0, 0, 0, 0])); continue; }
       if (rec[3] === 0xff) { out.push(...rec); continue; }
       if (!pattern) { out.push(0, 0, 0, 0); continue; }
       const [r, g, b] = rgb(pattern(idx), colour, brightness / 100);
@@ -809,6 +814,15 @@ export class MockTransport extends BaseTransport {
     }
     return out;
   }
+}
+
+/**
+ * Record `i` after the last LED of a 6-row matrix. A real keyboard fills the rest of that `05 03` page with the LEDs next
+ * in its memory, the light strip: flag 00, never dark, other colours at each read (`tick`). Bytes: B, G, R, flag.
+ */
+export function stripTailRecord(i: number, tick: number): number[] {
+  const step = (i * 40 + tick * 7) % 256;
+  return [255 - step, step, 0xff, 0x00];
 }
 
 export function createMockTransport(opts?: { seed?: DemoSeed; quirks?: MockQuirks; keymapBanks?: boolean }): MockTransport {
