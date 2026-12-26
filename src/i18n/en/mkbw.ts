@@ -143,6 +143,8 @@ export const mkbwEn: Record<keyof typeof mkbwVi, string> = {
   'mkbw.restore.journalUnusable': "{m|# value|# values} could not be read. If the keyboard is right, choose “Keep the keyboard's values”.",
   'mkbw.restore.done': 'Restored {n|# value|# values}.',
   'mkbw.restore.nothing': 'There was nothing to restore.',
+  'mkbw.restore.skipped': 'Could not put back {what}.',
+  'mkbw.restore.skippedMore': '{k|# more value|# more values} could not be put back.',
   'mkbw.restore.fitted': '{k|# key was|# keys were} lowered to fit the switches now in the keyboard.',
   'mkbw.restore.willFit': '{k|# key|# keys} will be lowered to fit the switches now in the keyboard.',
   'mkbw.restore.stopped': 'Restore stopped at {what}: {reason}',

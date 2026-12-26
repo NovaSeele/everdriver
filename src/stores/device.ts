@@ -112,6 +112,11 @@ function message(err: unknown): string {
   return err instanceof Error ? err.message : String(err);
 }
 
+/** Shown name of a profile slot: the keyboard's name when non-empty, else `Profile {n}`. */
+export function profileDisplayName(name: string | undefined, index: number): string {
+  return name || `Profile ${index + 1}`;
+}
+
 export const useDeviceStore = defineStore('device', () => {
   const transport = shallowRef<Ae64Transport | null>(null);
   const status = ref<DeviceStatus>('idle');
@@ -249,7 +254,7 @@ export const useDeviceStore = defineStore('device', () => {
   const activeProfileName = computed(() => (
     support.value === 'generic' && unknown.value.profiles
       ? tr('mkb.common.unknown')
-      : profileNames.value[activeProfile.value] ?? `Profile ${activeProfile.value + 1}`
+      : profileDisplayName(profileNames.value[activeProfile.value], activeProfile.value)
   ));
 
   function legend(key: PhysicalKey): string {
@@ -422,7 +427,7 @@ export const useDeviceStore = defineStore('device', () => {
     profileCount.value = await t.getProfileCount();
     activeProfile.value = await t.getActiveProfile();
     const names: string[] = [];
-    for (let i = 0; i < profileCount.value; i++) names.push((await t.getProfileName(i)) || `Profile ${i + 1}`);
+    for (let i = 0; i < profileCount.value; i++) names.push(profileDisplayName(await t.getProfileName(i), i));
     profileNames.value = names;
   }
 
@@ -666,7 +671,7 @@ export const useDeviceStore = defineStore('device', () => {
         const names: string[] = [];
         for (let p = 0; p < pCount.value; p++) {
           const nameRes = await tryRead(() => t.getProfileName(p));
-          names.push(nameRes.ok ? (nameRes.value || `Profile ${p + 1}`) : `Profile ${p + 1}`);
+          names.push(profileDisplayName(nameRes.ok ? nameRes.value : '', p));
         }
         profileNames.value = names;
       } else {
@@ -1410,7 +1415,7 @@ export const useDeviceStore = defineStore('device', () => {
   ): void {
     if (!transport.value || status.value !== 'connected') return;
     if (names.length > 0) {
-      profileNames.value = names.map((n, i) => n || `Profile ${i + 1}`);
+      profileNames.value = names.map((n, i) => profileDisplayName(n, i));
     }
     if (opts?.layer0Codes) {
       setLayer0([...opts.layer0Codes]);
@@ -1524,8 +1529,9 @@ export const useDeviceStore = defineStore('device', () => {
         throw reportedAfterSessionChange(err, mine);
       }
       if (mine !== session) return;
-      profileNames.value = profileNames.value.map((n, idx) => (idx === i ? verified : n));
-      useToast().show(tr('device.renamed', { name: verified }), 'success');
+      const shown = profileDisplayName(verified, i);
+      profileNames.value = profileNames.value.map((n, idx) => (idx === i ? shown : n));
+      useToast().show(tr('device.renamed', { name: shown }), 'success');
       return;
     }
 
@@ -1539,7 +1545,7 @@ export const useDeviceStore = defineStore('device', () => {
       throw reportedAfterSessionChange(err, mine);
     }
     if (mine !== session || !transport.value || status.value !== 'connected') return;
-    useToast().show(tr('device.renamed', { name: verified }), 'success');
+    useToast().show(tr('device.renamed', { name: profileDisplayName(verified, i) }), 'success');
   }
 
   async function renameGeneric(i: number, trimmed: string, expected: string, mine: number): Promise<string> {
@@ -1582,7 +1588,7 @@ export const useDeviceStore = defineStore('device', () => {
         const ok = await sync.runGenericBatch([job], { outcome });
         if (!ok) throw batchError(outcome);
         if (mine === session && transport.value && status.value === 'connected') {
-          profileNames.value = profileNames.value.map((n, idx) => (idx === i ? readBack : n));
+          profileNames.value = profileNames.value.map((n, idx) => (idx === i ? profileDisplayName(readBack, i) : n));
         }
         return readBack;
       },

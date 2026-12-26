@@ -143,6 +143,8 @@ export const mkbwZh: Record<keyof typeof mkbwVi, string> = {
   'mkbw.restore.journalUnusable': '有 {m|# 个数值|# 个数值}无法读取。如果键盘当前正常，请选择「保留键盘当前值」。',
   'mkbw.restore.done': '已恢复 {n|# 个数值|# 个数值}。',
   'mkbw.restore.nothing': '没有需要恢复的数值。',
+  'mkbw.restore.skipped': '无法恢复{what}。',
+  'mkbw.restore.skippedMore': '另有 {k} 个数值也无法恢复。',
   'mkbw.restore.fitted': '{k} 个按键已调低，以适配当前安装的轴体。',
   'mkbw.restore.willFit': '{k} 个按键将被调低，以适配当前安装的轴体。',
   'mkbw.restore.stopped': '恢复已在{what}处停止：{reason}',

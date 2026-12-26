@@ -141,6 +141,8 @@ export const mkbwVi = {
   'mkbw.restore.journalUnusable': '{m} giá trị không đọc được. Nếu phím đang đúng, chọn “Giữ giá trị hiện tại”.',
   'mkbw.restore.done': 'Đã khôi phục {n} giá trị.',
   'mkbw.restore.nothing': 'Không có giá trị nào cần khôi phục.',
+  'mkbw.restore.skipped': 'Không ghi lại được {what}.',
+  'mkbw.restore.skippedMore': 'Còn {k} giá trị khác cũng không ghi lại được.',
   'mkbw.restore.fitted': '{k} phím được hạ cho vừa switch đang lắp.',
   'mkbw.restore.willFit': '{k} phím sẽ được hạ cho vừa switch đang lắp.',
   'mkbw.restore.stopped': 'Khôi phục dừng ở {what}: {reason}',

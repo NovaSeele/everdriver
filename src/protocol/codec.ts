@@ -105,15 +105,20 @@ export function decodeLightingAreas(d: Bytes): LightingAreas {
   const count = d[3] ?? 0;
   const cap = Math.min(MAX_LIGHTING_AREAS, Math.max(0, Math.floor((d.length - 4) / 4)));
   const n = Math.min(count, cap);
-  const truncated = count > n;
+  let truncated = count > n;
   const areas: LightingAreas['areas'] = [];
   const shapes: LightingAreas['shapes'] = [];
+  const seenUsed = new Set<number>();
   for (let i = 0; i < n; i++) {
     const o = 4 + i * 4;
     const id = d[o];
     const modes = d[o + 1];
     const rows = d[o + 2];
     const cols = d[o + 3];
+    if (id === 0 || id === 1) {
+      if (seenUsed.has(id)) truncated = true;
+      seenUsed.add(id);
+    }
     areas.push(rows === 1 ? { modes, leds: cols } : { modes });
     shapes.push({ id, rows, cols });
   }

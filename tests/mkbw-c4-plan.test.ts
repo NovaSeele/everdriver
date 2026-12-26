@@ -418,7 +418,7 @@ describe('validateBackupFile (DESIGN v6.44 §14.12 "Schema first")', () => {
     // perf checks
     const firstPerfCell = Object.keys(backup.perf)[0];
     expect(mutate((b) => {
-      (b.perf as Record<string, MkbwHexRecord<Performance>>)[firstPerfCell].value.mode = 3 as 0;
+      (b.perf as Record<string, MkbwHexRecord<Performance>>)[firstPerfCell].value.mode = 256 as 0;
     })).toEqual({ ok: false, field: `perf[${firstPerfCell}].value.mode` });
     expect(mutate((b) => {
       (b.perf as Record<string, MkbwHexRecord<Performance>>)[firstPerfCell].value.normalPress = 1.5004;

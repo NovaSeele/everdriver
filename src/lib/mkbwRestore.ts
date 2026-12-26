@@ -417,7 +417,8 @@ function validateLedPageValue(raw: unknown, isLast: boolean, path: string): LedR
 /**
  * One `05 03` page: the whole reply as hex, and the records of this area in it. The last page of a 6-row matrix has room
  * for more records than the area has; a keyboard fills the rest with the LEDs next in its memory (the light strip, whose
- * colours move). Those bytes are not part of the area: they are stored, never compared. A flag other than FF is "not custom".
+ * colours move). Those bytes are not part of the area: they are stored, never compared. A flag other than FF is "not custom";
+ * the store turns per-key colours off for an area with a flag other than 00/FF.
  */
 function validateLedPageRecord(raw: unknown, area: number, page: number, isLast: boolean, path: string): MkbwHexRecord<LedRecord[]> | string {
   if (!isPlainObject(raw)) return path;
@@ -436,7 +437,7 @@ function validateLedPageRecord(raw: unknown, area: number, page: number, isLast:
 function validatePerformance(raw: unknown, path: string): Performance | string {
   if (!isPlainObject(raw)) return path;
   const err = checkExactKeys(raw, PERF_KEYS, path)
-    ?? (!isInt(raw.mode, 0, 2) ? `${path}.mode` : null)
+    ?? (!isByte(raw.mode) ? `${path}.mode` : null)
     ?? checkPreds(raw, PERF_DISTS, isMmU16, path)
     ?? checkPreds(raw, ['axis', 'calibrate'], isByte, path)
     ?? checkPreds(raw, ['axisV2Id', 'axisRangeMax', 'axisCoefficient'], isU16, path);
@@ -1075,7 +1076,7 @@ export function buildPlanA(
   for (const p of [...source.profileNames.keys()].sort((a, b) => a - b)) {
     const name = source.profileNames.get(p)!;
     const readName = read.profileNames.get(p);
-    if (readName !== undefined && storedProfileName(name) === readName) continue;
+    if (readName !== undefined && (readName === name || readName === storedProfileName(name))) continue;
     const payload = encodeProfileNamePayload(p, name);
     const labelMsg = msg('mkbw.restore.jobName', { n: p + 1 });
     jobs.push({
@@ -1498,6 +1499,106 @@ export function precheckFile(
   return null;
 }
 
+/** Canonical target key(s) owned by a planned restore job (matching journal target strings). */
+export function jobTargets(job: RestoreJob): string[] {
+  switch (job.kind) {
+    case 'profileSelect': return ['profileSelect'];
+    case 'profileName': return [`profileName:${job.profile}`];
+    case 'lightBase': return [`lightBase:${job.area}`];
+    case 'palette': return [`palette:${job.area}`];
+    case 'ledPage': return [`ledPage:${job.area},${job.page}`];
+    case 'keymap': return [`keymap:${job.layer}:${job.pos.row},${job.pos.col}`];
+    case 'advanced':
+      return job.op === 'socd' || job.op === 'rs'
+        ? [`adv:${job.first.row},${job.first.col}`, `adv:${job.second.row},${job.second.col}`]
+        : [`adv:${job.pos.row},${job.pos.col}`];
+    case 'perf': return [`perf:${job.pos.row},${job.pos.col}`];
+    case 'rgbSleep': return ['rgbSleep'];
+  }
+}
+
+/** Returns a copy of `source` with every listed target string removed. */
+export function withoutTargets(source: RestoreProfileData, targets: Iterable<string>): RestoreProfileData {
+  const list = [...targets];
+  if (list.length === 0) return source;
+  let select = source.select;
+  let rgbSleep = source.rgbSleep;
+  const profileNames = new Map(source.profileNames);
+  const lightBase = new Map(source.lightBase);
+  const palette = new Map(source.palette);
+  const ledPages = new Map(source.ledPages);
+  const keymap = new Map(source.keymap);
+  const perf = new Map(source.perf);
+  const advanced = new Map(source.advanced);
+
+  for (const target of list) {
+    if (target === 'profileSelect') {
+      select = null;
+    } else if (target === 'rgbSleep') {
+      rgbSleep = null;
+    } else if (target.startsWith('profileName:')) {
+      const p = parseUintKey(target.slice(12));
+      if (p !== null) profileNames.delete(p);
+    } else if (target.startsWith('lightBase:')) {
+      const area = parseUintKey(target.slice(10));
+      if (area !== null) lightBase.delete(area);
+    } else if (target.startsWith('palette:')) {
+      const area = parseUintKey(target.slice(8));
+      if (area !== null) palette.delete(area);
+    } else if (target.startsWith('ledPage:')) {
+      ledPages.delete(target.slice(8));
+    } else if (target.startsWith('keymap:')) {
+      const rest = target.slice(7);
+      const colon = rest.indexOf(':');
+      if (colon > 0) keymap.delete(`${rest.slice(0, colon)},${rest.slice(colon + 1)}`);
+    } else if (target.startsWith('perf:')) {
+      perf.delete(target.slice(5));
+    } else if (target.startsWith('adv:')) {
+      advanced.delete(target.slice(4));
+    }
+  }
+
+  return {
+    profile: source.profile,
+    select,
+    profileNames,
+    lightBase,
+    palette,
+    ledPages,
+    keymap,
+    perf,
+    advanced,
+    rgbSleep,
+  };
+}
+
+/**
+ * Splits planned restore jobs for `'restoreLocal'` (S5): a job goes to `skipped` when Lock 2 refuses
+ * any of its payloads or when it is a `profileName` job whose name contains U+FFFD (undecodable bytes).
+ * `verifyOnly` jobs always stay. All limits live only in `checkGenericWrite`.
+ */
+export function splitUnwritable(
+  jobs: readonly RestoreJob[],
+  facts: GenericFacts,
+  features: ReadonlySet<WriteKind>,
+  source?: RestoreSource,
+  addressFailures?: ReadonlySet<string>,
+): { jobs: RestoreJob[]; skipped: RestoreJob[] } {
+  const kept: RestoreJob[] = [];
+  const skipped: RestoreJob[] = [];
+  for (const job of jobs) {
+    if (job.verifyOnly) {
+      kept.push(job);
+      continue;
+    }
+    const unwritable = (job.kind === 'profileName' && job.name.includes('\uFFFD'))
+      || job.payloads.some((payload) => checkGenericWrite(payload, facts, features, 'restoreLocal', source, addressFailures) !== null);
+    if (unwritable) skipped.push(job);
+    else kept.push(job);
+  }
+  return { jobs: kept, skipped };
+}
+
 // ------------------------------------------------------------------ 5. Post-restore compare (§14.12)
 
 /**
@@ -1567,7 +1668,7 @@ export function compareAfterRestore(
 
   for (const [p, srcName] of source.profileNames) {
     const afterName = after.profileNames.get(p);
-    if (afterName === undefined || afterName !== storedProfileName(srcName)) differs++;
+    if (afterName === undefined || (afterName !== srcName && afterName !== storedProfileName(srcName))) differs++;
   }
   for (const [area, srcBase] of source.lightBase) {
     const afterBase = after.lightBase.get(area);

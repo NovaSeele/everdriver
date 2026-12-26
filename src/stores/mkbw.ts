@@ -32,9 +32,10 @@ import {
 import type { MessageDesc, StoredMessage } from '../lib/readErrorText';
 import {
   buildPhase1, buildPhaseFrames, buildPhaseVerifyReads, buildPlanA, buildPlanB, buildRestoreSource, buildRgbSleep,
-  compareAfterRestore, findNeverWrittenDesc, identityFromBackup, identityMismatch, isOtherModeEntry, journalBeforeUsable,
-  normalizeBackupSource, normalizeJournalSource, otherModeTargetCounts, partitionJournalByMode, perfTuningEqual,
-  precheckFile, pruneSourceLedPages, restoreLimitKey, settleAfterRestoreLedPages, validateBackupFile,
+  compareAfterRestore, findNeverWrittenDesc, identityFromBackup, identityMismatch, isOtherModeEntry, jobTargets,
+  journalBeforeUsable, normalizeBackupSource, normalizeJournalSource, otherModeTargetCounts, partitionJournalByMode,
+  perfTuningEqual, precheckFile, pruneSourceLedPages, restoreLimitKey, settleAfterRestoreLedPages, splitUnwritable,
+  validateBackupFile, withoutTargets,
 } from '../lib/mkbwRestore';
 import { fitRestoreSource } from '../lib/genericFit';
 import {
@@ -47,7 +48,7 @@ import type {
 } from '../lib/mkbwRestore';
 import { useToast } from '../components/ui/toast';
 import { recoveryToastAction } from '../lib/mkbwRoute';
-import { useDeviceStore } from './device';
+import { profileDisplayName, useDeviceStore } from './device';
 import { useHistoryStore } from './history';
 import {
   BackupModeChangedError, GenericSideEffectError, JournalSaveError, PermanentSyncError, ReportedError, disarmDevVerifyFail, useSyncStore,
@@ -834,6 +835,7 @@ function sanitizeJournalForReport(entries: readonly MkbwJournalEntry[]): MkbwJou
  * distances beyond the travel; that must not turn Travel off there, or nothing could lower them.
  */
 function perfValidForFeature(p: Performance, deepIsOurs: boolean): boolean {
+  if (p.mode !== 0 && p.mode !== 1 && p.mode !== 2) return false;
   const range = p.axisRangeMax;
   if (range < FW_AXIS.rangeMin || range > FW_AXIS.rangeMax) return false;
   const dists = [
@@ -1036,6 +1038,12 @@ interface PageMemoryEntry {
   pendingRetry: PendingRetryState | null;
 }
 
+/** True when record `i` of a raw `05 03` reply has a flag the app does not know (neither 00 nor FF). */
+function hasOddLedFlag(raw: ArrayLike<number>, i: number): boolean {
+  const flag = raw[4 + i * 4 + 3];
+  return flag !== 0x00 && flag !== 0xff;
+}
+
 /** Connection-wide facts read once on this connection (§14.3.1, §14.13). */
 interface ConnFacts {
   rgbSleepAnswered: boolean;
@@ -1049,6 +1057,8 @@ interface ProfileFacts {
   lightingTruncated: boolean;
   writableLightAreas: Set<number>;
   writableMatrixAreas: Set<number>;
+  /** Areas with an LED flag other than 00/FF: any page write would put 00 there, so their pages are never written. */
+  oddLedFlagAreas: Set<number>;
   keymapMissing: boolean;
   perfMissing: boolean;
   perfRangeBad: boolean;
@@ -2431,6 +2441,7 @@ export const useMkbwStore = defineStore('mkbw', () => {
       lightingTruncated: false,
       writableLightAreas: new Set(),
       writableMatrixAreas: new Set(),
+      oddLedFlagAreas: new Set(),
       keymapMissing: false,
       perfMissing: false,
       perfRangeBad: false,
@@ -2541,11 +2552,13 @@ export const useMkbwStore = defineStore('mkbw', () => {
                   const totalPages = Math.ceil(count / LED_RECORDS_PER_PACKET);
                   const pagesOut: MkbwHexRecord<LedRecord[]>[] = [];
                   let pagesOk = true;
+                  let oddFlag = false;
                   for (let page = 0; page < totalPages; page++) {
                     try {
                       const pageRead = await captureRawReply(t, [FAMILY.LIGHTING, 0x03, shape.id, page], () => t.readLedMatrix(shape.id, [page]));
                       const slice = pageRead.value.slice(page * LED_RECORDS_PER_PACKET, (page + 1) * LED_RECORDS_PER_PACKET);
                       pagesOut.push({ value: slice, hex: bytesToHex(pageRead.raw, 64) });
+                      if (slice.some((_, i) => hasOddLedFlag(pageRead.raw, i))) oddFlag = true;
                     } catch (err) {
                       if (err instanceof TransportTimeoutError && t.connected) {
                         pagesOk = false;
@@ -2556,7 +2569,8 @@ export const useMkbwStore = defineStore('mkbw', () => {
                   }
                   if (pagesOk) {
                     areaEntry.ledPages = pagesOut;
-                    nextProfileFacts.writableMatrixAreas.add(shape.id);
+                    if (oddFlag) nextProfileFacts.oddLedFlagAreas.add(shape.id);
+                    else nextProfileFacts.writableMatrixAreas.add(shape.id);
                   }
                 }
                 lightingAreasOut.push(areaEntry);
@@ -5136,6 +5150,7 @@ export const useMkbwStore = defineStore('mkbw', () => {
       facts.stepUm = !device.unknown.rtPrecision && device.rtPrecision > 0
         ? Math.round(device.rtPrecision * 1000)
         : null;
+      facts.switchKind = device.switchKind;
       for (const r of GENERIC_ROWS) {
         if (!device.unknown.missingLayoutRows.includes(r)) facts.layoutRowsRead.add(r);
       }
@@ -6043,24 +6058,7 @@ export const useMkbwStore = defineStore('mkbw', () => {
     const restoredTargets = new Set<string>();
     const recordRestoredTargets = (jobs: readonly RestoreJob[]): void => {
       for (const job of jobs) {
-        switch (job.kind) {
-          case 'profileSelect': restoredTargets.add('profileSelect'); break;
-          case 'profileName': restoredTargets.add(`profileName:${job.profile}`); break;
-          case 'lightBase': restoredTargets.add(`lightBase:${job.area}`); break;
-          case 'palette': restoredTargets.add(`palette:${job.area}`); break;
-          case 'ledPage': restoredTargets.add(`ledPage:${job.area},${job.page}`); break;
-          case 'keymap': restoredTargets.add(`keymap:${job.layer}:${job.pos.row},${job.pos.col}`); break;
-          case 'advanced':
-            if (job.op === 'socd' || job.op === 'rs') {
-              restoredTargets.add(`adv:${job.first.row},${job.first.col}`);
-              restoredTargets.add(`adv:${job.second.row},${job.second.col}`);
-            } else {
-              restoredTargets.add(`adv:${job.pos.row},${job.pos.col}`);
-            }
-            break;
-          case 'perf': restoredTargets.add(`perf:${job.pos.row},${job.pos.col}`); break;
-          case 'rgbSleep': restoredTargets.add('rgbSleep'); break;
-        }
+        for (const target of jobTargets(job)) restoredTargets.add(target);
       }
     };
     const hasProfileData = source.profileNames.size > 0
@@ -6148,7 +6146,7 @@ export const useMkbwStore = defineStore('mkbw', () => {
     // Fit distances above the key's target switch travel before planning/precheck;
     // for journal switch restores on 'free' boards, perf cells use the R being restored, not the present one.
     // `restoreSource` keeps the original unfitted source for Lock 2 policy exceptions.
-    const rawSource = source;
+    let rawSource = source;
     const planASwitchTriples = req.kind === 'journal' && device.switchKind === 'free'
       ? restoreTriples(switchRecord.value, targetProfile, rawSource.perf, planARead.perf)
       : undefined;
@@ -6197,10 +6195,38 @@ export const useMkbwStore = defineStore('mkbw', () => {
       return restoreResultOf(false, msg('mkbw.restore.cannotWrite', { what: neverMsg }));
     }
 
-    const planAJobs = buildPlanA(source, planARead, planOpts);
-    const rgbJob = buildRgbSleep(source, planARead);
+    let planAJobs = buildPlanA(source, planARead, planOpts);
+    let rgbJob = buildRgbSleep(source, planARead);
+    const skippedJobs: RestoreJob[] = [];
+    const dropSkipped = (jobs: readonly RestoreJob[]): void => {
+      if (jobs.length === 0) return;
+      skippedJobs.push(...jobs);
+      const targets = jobs.flatMap(jobTargets);
+      source = withoutTargets(source, targets);
+      rawSource = withoutTargets(rawSource, targets);
+    };
 
-    if (mode === 'restoreFile') {
+    // R159-7: an area with an unknown LED flag is never written, from a picked file either.
+    const pf = profileFactsReady.value ? profileFacts.value : null;
+    const oddLedAreas = pf && pf.profile === restoreProfile ? pf.oddLedFlagAreas : null;
+    if (oddLedAreas && oddLedAreas.size > 0) {
+      const isOddLed = (job: RestoreJob): boolean => job.kind === 'ledPage' && !job.verifyOnly && oddLedAreas.has(job.area);
+      dropSkipped(planAJobs.filter(isOddLed));
+      planAJobs = planAJobs.filter((job) => !isOddLed(job));
+    }
+
+    if (mode === 'restoreLocal') {
+      const splitA = splitUnwritable(planAJobs, planAFacts, ALL_WRITE_KIND_SET, restoreSource, t.addressFailures);
+      planAJobs = splitA.jobs;
+      const splitRgb = rgbJob
+        ? splitUnwritable([rgbJob], planAFacts, ALL_WRITE_KIND_SET, restoreSource, t.addressFailures)
+        : null;
+      if (splitRgb) rgbJob = splitRgb.jobs[0] ?? null;
+      dropSkipped([...splitA.skipped, ...(splitRgb?.skipped ?? [])]);
+      for (const cell of loweredAdv) {
+        if (!source.advanced.has(cell)) loweredAdv.delete(cell);
+      }
+    } else if (mode === 'restoreFile') {
       const planBPreview = buildPlanB(source, planARead, planOpts);
       const refusal = precheckFile([planAJobs, planBPreview, rgbJob], planAFacts, ALL_WRITE_KIND_SET, t.addressFailures);
       if (refusal !== null) {
@@ -6263,11 +6289,27 @@ export const useMkbwStore = defineStore('mkbw', () => {
       const planBOpts: RestorePlanOptions = planBSwitchTriples
         ? { ...planOpts, switchTriples: planBSwitchTriples }
         : planOpts;
-      const planBJobs = buildPlanB(source, rereadData, planBOpts);
+      let planBJobs = buildPlanB(source, rereadData, planBOpts);
+      const planBRestoreSource = mode === 'restoreLocal'
+        ? buildRestoreSource(rawSource, planBSwitchTriples)
+        : undefined;
+      if (mode === 'restoreLocal' && planBJobs.length > 0) {
+        const splitB = splitUnwritable(
+          planBJobs,
+          { ...planAFacts, perf: rereadPerf },
+          ALL_WRITE_KIND_SET,
+          planBRestoreSource,
+          t.addressFailures,
+        );
+        planBJobs = splitB.jobs;
+        if (splitB.skipped.length > 0) {
+          dropSkipped(splitB.skipped);
+          if (loweredPerf.size > 0) {
+            loweredPerf = new Set([...loweredPerf].filter((cell) => source.perf.has(cell)));
+          }
+        }
+      }
       if (planBJobs.length > 0) {
-        const planBRestoreSource = mode === 'restoreLocal'
-          ? buildRestoreSource(rawSource, planBSwitchTriples)
-          : undefined;
         const resB = await runRestorePhase(
           t,
           msg('mkbw.restore.phasePlanB'),
@@ -6429,8 +6471,9 @@ export const useMkbwStore = defineStore('mkbw', () => {
         const nextNames = [...device.profileNames];
         let namesChanged = false;
         for (const [p, name] of afterData.profileNames) {
-          if (p >= 0 && p < nextNames.length && nextNames[p] !== name) {
-            nextNames[p] = name;
+          const shown = profileDisplayName(name, p);
+          if (p >= 0 && p < nextNames.length && nextNames[p] !== shown) {
+            nextNames[p] = shown;
             namesChanged = true;
           }
         }
@@ -6459,7 +6502,15 @@ export const useMkbwStore = defineStore('mkbw', () => {
     const parts: StoredMessage[] = [];
     if (restoredTargets.size > 0) parts.push(msg('mkbw.restore.done', { n: restoredTargets.size }));
     // Not beside a line that names a value the restore could not put back: "nothing to restore" would contradict it.
-    else if (!switchKept && unusableTargets.size === 0 && otherModeEntries.length === 0) parts.push(msg('mkbw.restore.nothing'));
+    else if (!switchKept && unusableTargets.size === 0 && otherModeEntries.length === 0 && skippedJobs.length === 0) {
+      parts.push(msg('mkbw.restore.nothing'));
+    }
+    for (const job of skippedJobs.slice(0, 3)) {
+      parts.push(msg('mkbw.restore.skipped', { what: job.labelMsg }));
+    }
+    if (skippedJobs.length > 3) {
+      parts.push(msg('mkbw.restore.skippedMore', { k: skippedJobs.length - 3 }));
+    }
     if (loweredKeys.size > 0) parts.push(msg('mkbw.restore.fitted', { k: loweredKeys.size }));
     if (cmp.axisDiffers) parts.push(msg('mkbw.restore.axisDiffers'));
     if (cmp.switchDiffers > 0) parts.push(msg(switchKept ? 'mkbw.restore.switchKept' : 'mkbw.restore.switchDiffers', { k: cmp.switchDiffers }));
