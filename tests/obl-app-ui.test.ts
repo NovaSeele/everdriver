@@ -138,6 +138,7 @@ beforeEach(() => {
   activePinia = createPinia();
   setActivePinia(activePinia);
   localStorage.clear();
+  localStorage.setItem('ae64.seenVersion', '999.0.0'); // no "updated" toast, whatever version package.json has
   sessionStorage.clear();
   setLocale('vi');
   useToast().items.value = [];

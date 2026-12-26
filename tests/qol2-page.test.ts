@@ -114,6 +114,7 @@ beforeEach(() => {
   clearToasts();
   locale.value = 'vi';
   localStorage.clear();
+  localStorage.setItem('ae64.seenVersion', '999.0.0'); // no "updated" toast, whatever version package.json has
   restoreVis = pauseProfilePoll();
   vi.stubGlobal('ResizeObserver', class {
     constructor(private cb: (e: unknown[]) => void) {}

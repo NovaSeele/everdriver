@@ -465,11 +465,24 @@ describe('validateBackupFile (DESIGN v6.44 §14.12 "Schema first")', () => {
       .toEqual({ ok: false, field: 'lighting.areas[0].base.hex' });
     expect(mutate((b) => { b.lighting.areas[0].palette.hex = flipLastByte(b.lighting.areas[0].palette.hex); }))
       .toEqual({ ok: false, field: 'lighting.areas[0].palette.hex' });
-    expect(mutate((b) => { b.lighting.areas[0].ledPages![0].hex = flipLastByte(b.lighting.areas[0].ledPages![0].hex); }))
-      .toEqual({ ok: false, field: 'lighting.areas[0].ledPages[0].hex' });
-    // Tamper trailing padding byte on the short last LED page (page 8, only 6 valid LEDs)
-    expect(mutate((b) => { b.lighting.areas[0].ledPages![8].hex = flipLastByte(b.lighting.areas[0].ledPages![8].hex); }))
-      .toEqual({ ok: false, field: 'lighting.areas[0].ledPages[8].hex' });
+    // LED pages: every colour byte and the flag (FF or not) of a matrix record, on a full page and on the short last one
+    // (page 8, records 0..5). What follows there is the light strip on a real keyboard: never compared.
+    const setLedByte = (page: number, at: number, to: (v: number) => number) => mutate((b) => {
+      const rec = b.lighting.areas[0].ledPages![page];
+      const bytes = rec.hex.split(' ');
+      bytes[at] = hex2(to(parseInt(bytes[at], 16)));
+      rec.hex = bytes.join(' ');
+    });
+    for (const [page, first] of [[0, 60], [8, 24]]) {
+      for (let k = 0; k < 4; k++) {
+        expect(setLedByte(page, first + k, (v) => (v === 0xff ? 0x00 : 0xff)), `page ${page}, byte ${first + k}`)
+          .toEqual({ ok: false, field: `lighting.areas[0].ledPages[${page}].hex` });
+      }
+    }
+    for (let at = 28; at < 64; at++) expect(setLedByte(8, at, (v) => v ^ 0x01).ok, `strip byte ${at}`).toBe(true);
+    // A flag that is neither 00 nor FF reads as "not custom", like 00.
+    expect(backup.lighting.areas[0].ledPages![0].value[14].custom).toBe(false);
+    expect(setLedByte(0, 63, () => 0x01).ok).toBe(true);
 
     const kmCell = Object.keys(backup.keymap['0'])[0];
     expect(mutate((b) => { b.keymap['0'][kmCell].hex = flipLastByte(b.keymap['0'][kmCell].hex); }))

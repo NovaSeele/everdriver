@@ -38,6 +38,7 @@ const dialogs = () => document.body.querySelectorAll('.dlg').length;
 const loadedAll = () => macro.loaded && !macro.loading && macro.slots.length === 16;
 
 beforeEach(async () => {
+  localStorage.setItem('ae64.seenVersion', '999.0.0'); // no "updated" toast, whatever version package.json has
   pinia = createPinia();
   setActivePinia(pinia);
   locale.value = 'vi';

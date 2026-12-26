@@ -49,6 +49,7 @@ beforeEach(() => {
   setActivePinia(pinia);
   setLocale('vi');
   localStorage.clear();
+  localStorage.setItem('ae64.seenVersion', '999.0.0'); // no "updated" toast, whatever version package.json has
   vi.stubGlobal('ResizeObserver', class {
     constructor(private cb: (e: unknown[]) => void) {}
     observe() { this.cb([{ contentRect: { width: 1000 } }]); }

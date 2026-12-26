@@ -60,6 +60,7 @@ beforeEach(() => {
   vi.useRealTimers();
   vi.stubGlobal('ResizeObserver', class { observe() {} unobserve() {} disconnect() {} });
   localStorage.clear();
+  localStorage.setItem('ae64.seenVersion', '999.0.0'); // no "updated" toast, whatever version package.json has
   useToast().items.value = [];
   setActivePinia(createPinia());
   setLocale('vi');

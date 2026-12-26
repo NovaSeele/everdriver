@@ -18,6 +18,7 @@ import { t } from '../src/i18n/vi';
 
 let wrapper: VueWrapper | null = null;
 beforeEach(() => {
+  localStorage.setItem('ae64.seenVersion', '999.0.0'); // no "updated" toast, whatever version package.json has
   setActivePinia(createPinia());
   sessionStorage.clear();
   useToast().items.value = []; // toasts are module-wide: none left from another test

@@ -67,6 +67,7 @@ const toasts = () => useToast().items.value.map((x) => x.text);
 
 beforeEach(() => {
   localStorage.clear();
+  localStorage.setItem('ae64.seenVersion', '999.0.0'); // no "updated" toast, whatever version package.json has
   useToast().items.value = [];
   setLocale('vi');
   setActivePinia(createPinia());
