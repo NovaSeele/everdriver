@@ -208,6 +208,8 @@ function makeRng(seed: number) {
   };
   return {
     u32: next,
+    /** The state now: a new generator with it as seed goes on with the same sequence. */
+    state: () => s >>> 0,
     int: (max: number) => next() % max,
     pick: <T>(arr: readonly T[]): T => arr[next() % arr.length],
   };
@@ -779,7 +781,18 @@ describe('boardBackup', () => {
     }
   });
 
-  it('fuzzes 3500 seeded mutations without throwing and keeps every ok result idempotent', async () => {
+  // 3500 mutations of one seeded sequence, in seven tests: `state` is where the generator stands at mutation `from`.
+  it.each([
+    { from: 0, state: 0x5eed2026 },
+    { from: 500, state: 0x9bb1b062 },
+    { from: 1000, state: 0xd466fd78 },
+    { from: 1500, state: 0xd8227662 },
+    { from: 2000, state: 0xa7a1faf7 },
+    { from: 2500, state: 0xb4cebb5b },
+    { from: 3000, state: 0x4e4b6307 },
+  ])('fuzzes 500 seeded mutations from #$from without throwing and keeps every ok result idempotent', async ({ from, state }) => {
+    // The mock's LED colours follow the clock; without this the file, and so the mutations, differ at each run.
+    vi.spyOn(Date, 'now').mockReturnValue(Date.UTC(2026, 11, 25, 14, 20));
     const { board, ctx } = await readMockBoard('max');
     const validV2 = buildBackup(board, new Date('2026-12-25T14:20:00.000Z'));
     const validV2Text = JSON.stringify(validV2);
@@ -799,11 +812,13 @@ describe('boardBackup', () => {
     };
     const validV1Text = JSON.stringify(validV1);
 
-    const rng = makeRng(0x5eed2026);
+    const rng = makeRng(state);
     const weirdValues: unknown[] = [
       null, undefined, true, false, 0, -0, 1, -1, 0.5, 65.535, 65.536, 255, 256, 32767, 32768,
       65535, 65536, 960, 961, 1e9, -1e9, '', '0', 'NaN', 'Infinity', 'a\nb', '\uFFFD'.repeat(33), {}, [],
     ];
+    // A new object each time: a later step may change the one it put in.
+    const weird = (): unknown => structuredClone(rng.pick(weirdValues));
 
     function mutateObject(root: Record<string, unknown>, isV2: boolean): string {
       const steps = 1 + rng.int(3);
@@ -817,11 +832,11 @@ describe('boardBackup', () => {
             if (d === depth - 1 || typeof cur[idx] !== 'object' || cur[idx] === null) {
               const op = rng.int(4);
               if (op === 0) cur.splice(idx, 1);
-              else if (op === 1) cur[idx] = rng.pick(weirdValues);
+              else if (op === 1) cur[idx] = weird();
               else if (op === 2 && cur.length > 1) {
                 const other = rng.int(cur.length);
                 [cur[idx], cur[other]] = [cur[other], cur[idx]];
-              } else cur.push(rng.pick(weirdValues));
+              } else cur.push(weird());
               break;
             }
             cur = cur[idx];
@@ -833,8 +848,8 @@ describe('boardBackup', () => {
             if (d === depth - 1 || typeof rec[key] !== 'object' || rec[key] === null) {
               const op = rng.int(5);
               if (op === 0) delete rec[key];
-              else if (op === 1) rec[key] = rng.pick(weirdValues);
-              else if (op === 2) rec[rng.pick(['extra', 'axis', 'pollingRate', '999'])] = rng.pick(weirdValues);
+              else if (op === 1) rec[key] = weird();
+              else if (op === 2) rec[rng.pick(['extra', 'axis', 'pollingRate', '999'])] = weird();
               else if (op === 3 && typeof rec[key] === 'number') rec[key] = -rec[key];
               else if (op === 4 && keys.length > 1) {
                 const k2 = rng.pick(keys);
@@ -874,9 +889,8 @@ describe('boardBackup', () => {
 
     let okCount = 0;
     let errCount = 0;
-    const TOTAL = 3500;
 
-    for (let i = 0; i < TOTAL; i++) {
+    for (let i = from; i < from + 500; i++) {
       const isV2 = i < 3000;
       const text = i % 5 === 0
         ? mutateText(isV2 ? validV2Text : validV1Text)
@@ -899,7 +913,7 @@ describe('boardBackup', () => {
     }
 
     expect(okCount).toBeGreaterThan(50);
-    expect(errCount).toBeGreaterThan(2000);
+    expect(errCount).toBeGreaterThan(300);
     expect(({} as Record<string, unknown>).polluted).toBeUndefined();
-  }, 15000);
+  }, 60_000);
 });

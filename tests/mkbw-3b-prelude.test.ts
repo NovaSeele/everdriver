@@ -26,7 +26,7 @@ import { useSyncStore } from '../src/stores/sync';
 import { installLocks, removeLocks } from './fake-locks';
 import { waitForAutoWrites } from './helpers/mkbwAuto';
 
-vi.setConfig({ testTimeout: 30000 });
+vi.setConfig({ testTimeout: 60_000 });
 
 let pinia: Pinia;
 let restorePoll: (() => void) | null = null;

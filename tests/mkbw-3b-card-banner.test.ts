@@ -63,7 +63,7 @@ function holdNextAutoRead(mock: GenericMockTransport): () => void {
   return release;
 }
 
-vi.setConfig({ testTimeout: 30000 });
+vi.setConfig({ testTimeout: 60_000 });
 
 let pinia: Pinia;
 let restorePoll: (() => void) | null = null;

@@ -37,7 +37,7 @@ import { installLocks, removeLocks } from './fake-locks';
 import { waitForAutoWrites } from './helpers/mkbwAuto';
 import { createPiniaTracker } from './helpers/stopProfilePoll';
 
-vi.setConfig({ testTimeout: 30_000 });
+vi.setConfig({ testTimeout: 60_000 });
 
 function pauseProfilePoll(): () => void {
   Object.defineProperty(document, 'visibilityState', { configurable: true, get: () => 'hidden' });

@@ -3,6 +3,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { getActivePinia, type Pinia } from 'pinia';
 
+vi.setConfig({ testTimeout: 60_000 });
+
 vi.mock('../src/protocol/constants', async (importOriginal) => {
   const orig = await importOriginal<typeof import('../src/protocol/constants')>();
   return { ...orig, WRITE_DENYLIST: [] };

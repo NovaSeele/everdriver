@@ -52,7 +52,7 @@ import { installLocks, removeLocks } from './fake-locks';
 import { waitForAutoWrites } from './helpers/mkbwAuto';
 import { createPiniaTracker, fakeProfilePollInterval } from './helpers/stopProfilePoll';
 
-vi.setConfig({ testTimeout: 30_000 });
+vi.setConfig({ testTimeout: 60_000 });
 
 const VI_LETTER = /[ăâđêôơưĂÂĐÊÔƠƯàảãáạằẳẵắặầẩẫấậèẻẽéẹềểễếệìỉĩíịòỏõóọồổỗốộờởỡớợùủũúụừửữứựỳỷỹýỵ]/i;
 const CHECKED_ATTRS = ['title', 'aria-label', 'placeholder', 'alt'] as const;

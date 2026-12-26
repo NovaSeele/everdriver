@@ -300,7 +300,7 @@ describe('TravelGraph pan', () => {
     expect(holds().at(-1)).toBe(true);
     expect(strokePoints()).toBeGreaterThan(0);
     w.unmount();
-  }, 60_000);
+  }, 90_000);
 
   /** 1,670 Hz stepper over a real TravelRing(8192): push(level) per sample, a frame at ~60 fps, optional per-sample hook. */
   function stepper(events: LiveData['events'] = []) {

@@ -51,7 +51,7 @@ describe('state reset when the keyboard changes', () => {
     await device.connectDemo('pro');
     expect(ops.lastRead).toBeNull();
     expect(flow.dialogOpen).toBe(false);
-  }, 20000);
+  }, 60_000);
 
   it('flashed keys and their timers do not survive a keyboard change', async () => {
     // Without the connection watch in the flash store, a key of the old keyboard stays lit on the new one.

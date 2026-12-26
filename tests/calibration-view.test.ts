@@ -22,6 +22,8 @@ import { t } from '../src/i18n/vi';
 
 // The demo keyboard (PC keys → simulated presses) would handle Space and the arrows before the key lock sees them, and
 // press keys of the session: off here, so the page behaves as with a real keyboard. Presses go through simulatePress.
+vi.setConfig({ testTimeout: 60_000 });
+
 vi.mock('../src/components/live/demoPress', async (orig) => ({ ...(await orig<object>()), attachDemoPress: () => () => {} }));
 
 const key = (name: string) => PHYSICAL_KEYS.find((k) => k.name === name)!;

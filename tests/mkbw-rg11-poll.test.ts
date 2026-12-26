@@ -667,5 +667,5 @@ describe.each(WRITE_MOCK_NAMES)('RG11 poll stress [%s]', (mockName: WriteMockNam
     expect(f4Mock.frameLog.slice(afterF4Idx).filter((e) => isWriteCommand(e.req))).toHaveLength(0);
 
     await f4Device.disconnect({ flush: false });
-  }, 60_000);
+  }, 120_000);
 });

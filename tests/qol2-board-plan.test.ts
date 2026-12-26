@@ -1159,6 +1159,8 @@ function makeRng(seed: number) {
   };
   return {
     u32,
+    /** The state now: a new generator with it as seed goes on with the same sequence. */
+    state: () => s >>> 0,
     int: (max: number) => u32() % max,
     bool: (pct = 50) => (u32() % 100) < pct,
     pick: <T>(arr: readonly T[]): T => arr[u32() % arr.length],
@@ -1669,18 +1671,24 @@ describe('boardPlan: R3 seeded property test (>= 1500 pairs) and R4 put-back pro
     return b;
   }
 
-  it('R3: 1500 seeded random pairs never throw, pass model execution with 3 travel reset records, checkFrame, copy isolation & idempotency', async () => {
+  // 1500 pairs of one seeded sequence, in five tests: `state` is where the generator stands at pair `from`.
+  it.each([
+    { from: 0, state: 0x20261225 },
+    { from: 300, state: 0xea354fdd },
+    { from: 600, state: 0xb3d029da },
+    { from: 900, state: 0x4a45cb55 },
+    { from: 1200, state: 0xb0cb0fe1 },
+  ])('R3: 300 seeded random pairs from #$from never throw, pass model execution with 3 travel reset records, checkFrame, copy isolation & idempotency', async ({ from, state }) => {
     const maxData = await readMock('max');
     const proData = await readMock('pro');
-    const rng = makeRng(0x20261225);
-    const PAIRS = 1500;
+    const rng = makeRng(state);
     let okCount = 0;
     let refusedCount = 0;
     let leftCount = 0;
     let copyOkCount = 0;
     let advOkCount = 0;
 
-    for (let i = 0; i < PAIRS; i++) {
+    for (let i = from; i < from + 300; i++) {
       const isPro = rng.bool(40);
       const baseData = isPro ? proData : maxData;
       const ctx: BoardContext = {
@@ -1828,11 +1836,11 @@ describe('boardPlan: R3 seeded property test (>= 1500 pairs) and R4 put-back pro
       }
     }
 
-    expect(okCount).toBeGreaterThan(1200);
-    expect(leftCount).toBeGreaterThan(400);
-    expect(refusedCount).toBeGreaterThan(10);
-    expect(copyOkCount).toBeGreaterThan(100);
-    expect(advOkCount).toBeGreaterThan(300);
+    expect(okCount).toBeGreaterThan(240);
+    expect(leftCount).toBeGreaterThan(80);
+    expect(refusedCount).toBeGreaterThan(2);
+    expect(copyOkCount).toBeGreaterThan(20);
+    expect(advOkCount).toBeGreaterThan(60);
   }, 90_000);
 
   it('R4: stop the model after every frame of every section and run planPutBack -> equals before (empty cannot for writable before, exact cannot otherwise)', async () => {

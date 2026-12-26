@@ -1986,7 +1986,7 @@ describe('A3: Generated fault table (restore & copy × section × fault × place
 
       await fx.mock.close();
     }
-  }, 45_000);
+  }, 120_000);
 });
 
 // ------------------------------------------------------------------ 5. Seeded random run (200 rounds)

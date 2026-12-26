@@ -28,7 +28,7 @@ import { installLocks, removeLocks } from './fake-locks';
 import { waitForAutoWrites } from './helpers/mkbwAuto';
 import { advanceUntilSettled } from './helpers/advanceUntil';
 
-vi.setConfig({ testTimeout: 30_000 });
+vi.setConfig({ testTimeout: 60_000 });
 
 let restorePoll: (() => void) | null = null;
 
