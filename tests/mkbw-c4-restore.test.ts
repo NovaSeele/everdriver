@@ -597,22 +597,33 @@ describe('RG7-1 & RG7-6: full round-trip on every write mock, tuningReset + axis
     expect(cmp.axisDiffers).toBe(true);
   });
 
-  it('RG7 sensorDiffers: external calibrate/triple difference vs backup is kept and reported, never written', async () => {
+  it('RG7 sensorDiffers: axisV2Id difference vs backup is kept and reported, while 0 -> non-zero calibrate says nothing, never written', async () => {
     const { device, sync, mkbw, mock, backup } = await connectAndEnable('g60');
     const k = device.keys[0];
     const cell = `${k.row},${k.col}`;
     const curPerf = await mock.getPerformance(k);
+    expect(curPerf.calibrate).not.toBe(0);
     expect(await sync.runGenericBatch([makePerfEditJob(k, curPerf, 1.4)])).toBe(true);
 
-    // Pick a file equal to backup except calibrate differs from current board (simulating external calibration since backup).
+    // CAL-ALL A2: key calibrated since backup (backup calibrate 0 -> board non-zero) is kept quietly with no sensorDiffers.
+    const calSinceBackup = structuredClone(backup);
+    setBackupPerf(calSinceBackup, cell, { calibrate: 0 });
+    const quietRes = await mkbw.restoreFromFile(calSinceBackup);
+    expect(quietRes.ok, quietRes.message).toBe(true);
+    expect(quietRes.message).not.toContain(tr('mkbw.restore.sensorDiffers'));
+    expect((await mock.getPerformance(k)).calibrate).toBe(curPerf.calibrate);
+
+    // Move tuning away again, then restore a file whose axisV2Id differs from the board: kept and reported as sensorDiffers.
+    expect(await sync.runGenericBatch([makePerfEditJob(k, await mock.getPerformance(k), 1.4)])).toBe(true);
     const fileBackup = structuredClone(backup);
-    setBackupPerf(fileBackup, cell, { calibrate: (curPerf.calibrate + 1) & 0xff });
+    setBackupPerf(fileBackup, cell, { axisV2Id: (curPerf.axisV2Id & 0x7fff) + 1 });
 
     const res = await mkbw.restoreFromFile(fileBackup);
     expect(res.ok, res.message).toBe(true);
     expect(res.message).toContain(tr('mkbw.restore.sensorDiffers'));
     const afterPerf = await mock.getPerformance(k);
     expect(afterPerf.calibrate).toBe(curPerf.calibrate);
+    expect(afterPerf.axisV2Id).toBe(curPerf.axisV2Id);
     expect(afterPerf.normalPress).toBe(backup.perf[cell].value.normalPress);
   });
 

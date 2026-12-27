@@ -20,6 +20,7 @@ import { useToast } from '../components/ui/toast';
 import { recoveryToastAction } from '../lib/mkbwRoute';
 import { formatMessage, msg } from '../lib/readErrorText';
 import { useCalibrationStore } from './calibration';
+import { useAdvancedStore } from './advanced';
 import { useHistoryStore } from './history';
 import { useKeymapStore } from './keymap';
 import { useSettingsStore } from './settings';
@@ -30,7 +31,7 @@ import { useSwitchFetchStore } from './switchFetch';
 import { BaseTransport, GenericIdentityChangedError, NoEchoError } from '../protocol/client';
 import type { WriteKind } from '../protocol/genericWrite';
 import { TabLockedError } from '../protocol/tabLock';
-import { clearCalibrationFlag, readCalibrationFlag } from '../data/calibrationFlag';
+import { calibrationFlagKey, clearCalibrationFlag, readCalibrationFlag } from '../data/calibrationFlag';
 import { leaveTakenOver } from '../composables/leaveGate';
 import { FIRMWARE_UI_HIDDEN } from '../config/firmwareUi';
 
@@ -318,10 +319,12 @@ export const useDeviceStore = defineStore('device', () => {
     if (livenessCheck?.t === t) return livenessCheck.promise;
     const mine = session;
     const expectedBoardHex = info.value?.boardIdHex.toLowerCase();
+    const flagKey = calibrationFlagKey(support.value, info.value, t.identity);
     const token = {};
     const promise = (async () => {
       try {
         let alive = false;
+        let identityDrift = false;
         try {
           const reply = await t.raw([FAMILY.DEVICE, 0x02]);
           if (mine !== session || transport.value !== t) return;
@@ -330,6 +333,9 @@ export const useDeviceStore = defineStore('device', () => {
             const boardIdHex = boardId.toString(16).padStart(8, '0');
             const runMode = reply[16];
             alive = runMode === 0 && expectedBoardHex !== undefined && boardIdHex === expectedBoardHex;
+            if (!alive) identityDrift = true;
+          } else {
+            identityDrift = true;
           }
         } catch {
           alive = false;
@@ -341,6 +347,18 @@ export const useDeviceStore = defineStore('device', () => {
           lastStatsRequests = t.stats.requests;
           lastStatsTimeouts = t.stats.timeouts;
           return;
+        }
+        // CAL-ALL G4: while calibration lock is on (and identity did not drift), try 02 06 01 once before closing.
+        if (!identityDrift && !hasIdentityChanged(t) && t.calibrationLocked && t.connected) {
+          try {
+            await t.stopCalibration();
+            clearCalibrationFlag(flagKey);
+            if (mine === session && transport.value === t && t.support === 'generic') forgetGenericPerfCaches();
+          } catch {
+            // keep flag and proceed to close
+          }
+          if (await closeIfIdentityChanged(t, mine)) return;
+          if (mine !== session || transport.value !== t) return;
         }
         await closeAfterTimeouts(t);
       } finally {
@@ -399,7 +417,16 @@ export const useDeviceStore = defineStore('device', () => {
 
   /** Calibration is running or the keyboard may still be in calibration mode: the user may not leave it (nothing here ever stops it). */
   function calibrationBusy(): boolean {
-    return useCalibrationStore().phase !== 'idle' || calibrationLocked();
+    return useCalibrationStore().phase !== 'idle' || calibrationLocked() || staleCalibration.value;
+  }
+
+  /** CAL-ALL G1: forget generic `04 01` caches outside Lock 2 without instantiating stores on AE64. */
+  function forgetGenericPerfCaches(): void {
+    if (support.value !== 'generic') return;
+    const pinia = getActivePinia();
+    if (!pinia) return;
+    if ('mkbw' in pinia.state.value) useMkbwStore().forgetPerfReads();
+    if ('advanced' in pinia.state.value) useAdvancedStore().forgetPerfCache();
   }
 
   function onProfileChanged(cb: () => void): () => void {
@@ -627,6 +654,15 @@ export const useDeviceStore = defineStore('device', () => {
     boardAllowed.value = t instanceof BaseTransport ? t.boardAllowed : false;
     resetTimeoutTracker(t);
 
+    // CAL-ALL S7 (W-12): stop a left-over calibration on this keyboard before any reads or backup/facts read.
+    const flagKey = calibrationFlagKey('generic', first, t.identity);
+    const left = readCalibrationFlag();
+    if (left && flagKey && left.serial === flagKey) {
+      await stopLeftCalibration(t, true, flagKey, mine);
+      if (mine !== session || transport.value !== t) return;
+      resetTimeoutTracker(t);
+    }
+
     const tryRead = async <T>(fn: () => Promise<T>): Promise<{ ok: true; value: T } | { ok: false }> => {
       try {
         const value = await fn();
@@ -829,28 +865,43 @@ export const useDeviceStore = defineStore('device', () => {
    * W-12: `02 06 01` (no commit) to a keyboard the previous page left calibrating. Writes are refused until it is answered (the
    * transport's calibration lock, as after `02 06 00`); a failed stop keeps the flag and the lock, and says so with "Try again".
    */
-  async function stopLeftCalibration(t: Ae64Transport, atConnect: boolean): Promise<boolean> {
-    const serial = info.value?.serialHex ?? null;
+  async function stopLeftCalibration(
+    t: Ae64Transport,
+    atConnect: boolean,
+    flagKey: string | null = info.value?.serialHex ?? null,
+    mine: number = session,
+  ): Promise<boolean> {
     t.lockCalibration();
     try {
       await t.stopCalibration();
-    } catch {
-      if (transport.value !== t) return false;
+    } catch (err) {
+      if (await closeIfIdentityChanged(t, mine, err)) return false;
+      if (mine !== session || transport.value !== t || !t.connected) return false;
       staleCalibration.value = true;
       useToast().show(tr('calibration.leftStopFailed'), 'error', 20000, { label: tr('calibration.leftRetry'), run: () => void retryLeftCalibration() });
       return false;
     }
-    clearCalibrationFlag(serial);
+    clearCalibrationFlag(flagKey);
+    if (mine !== session || transport.value !== t) return true;
+    if (t.support === 'generic') forgetGenericPerfCaches();
     staleCalibration.value = false;
     useToast().show(tr(atConnect ? 'calibration.leftStopped' : 'calibration.leftStoppedRetry'), atConnect ? 'warn' : 'success', 8000);
     return true;
   }
 
-  /** "Try again" after the stop at connect failed (W-12). */
+  /** "Try again" after the stop at connect failed (W-12). On generic, runs the post-stop tail (CAL-ALL G2). */
   async function retryLeftCalibration(): Promise<boolean> {
     const t = transport.value;
     if (!t || !staleCalibration.value) return false;
-    return withTransport((tt) => stopLeftCalibration(tt, false), { exclusive: true }).catch(() => false);
+    if (support.value !== 'generic') {
+      return withTransport((tt) => stopLeftCalibration(tt, false), { exclusive: true }).catch(() => false);
+    }
+    const conn = connection.value;
+    const mine = session;
+    const flagKey = calibrationFlagKey('generic', info.value, t.identity);
+    return useCalibrationStore().runStopWithTail(conn, t, () =>
+      withTransport((tt) => stopLeftCalibration(tt, false, flagKey, mine), { exclusive: true }).catch(() => false),
+    );
   }
 
   /**
@@ -1137,7 +1188,7 @@ export const useDeviceStore = defineStore('device', () => {
   async function switchProfile(i: number): Promise<void> {
     if (i === activeProfile.value) return;
     if (useFirmwareStore().active) throw new Error(tr('fw.pill'));
-    if (calibrationLocked()) throw new Error(tr('device.calibrating'));
+    if (calibrationBusy()) throw new Error(tr('device.calibrating'));
     if (support.value !== 'generic') {
       // AE64 path (DESIGN §14.6 v6.30–v6.33: V-C2A-1, V32-R4, V33-1):
       const mine = session;
@@ -1599,7 +1650,7 @@ export const useDeviceStore = defineStore('device', () => {
     transport, status, error, info, version, features, support, rows, refusal, unknown, switchList, switchKind, boardAllowed, demo, otherTab, retryOtherTab, staleCalibration, retryLeftCalibration, demoSeed, keys, profileCount, activeProfile,
     keyboardMode, modeReads,
     profileNames, rtPrecision, layer0, layer0Unread, setLayer0, noteLayer0Key, latencyMs, connection, packetSeq, statsTick, addressFailureTick, exclusiveActive, connected, hidAvailable, model, modelName, displayName, packetEntries, activeProfileName,
-    legend, canWrite, withTransport, calibrationLocked, watchPackets, onProfileChanged, readLayer0, refreshLayer0, connect, connectDemo, connectGenericMock,
+    legend, canWrite, withTransport, calibrationLocked, calibrationBusy, forgetGenericPerfCaches, watchPackets, onProfileChanged, readLayer0, refreshLayer0, connect, connectDemo, connectGenericMock,
     tryAutoReconnect, disconnect, changeKeyboard, leaveForMaker, switchDemoModel, switchProfile, renameProfile, holdExclusive, adoptFromFirmware,
     profileChangedOnKeyboard, followRestoredProfile, refreshAfterBoardRun, checkKeyboardProfile,
     forgetKeyboardMode, noteKeyboardMode, noteModeReadMiss, followKeyboardMode,

@@ -1845,7 +1845,8 @@ export function compareAfterRestore(
     const sw = switchTriples?.get(cell);
     if (sw !== undefined) {
       const calChangedFromBefore = !beforePerf || afterPerf.calibrate !== beforePerf.calibrate;
-      if (!calChangedFromBefore && afterPerf.calibrate !== srcPerf.calibrate) sensorDiffers = true;
+      // CAL-ALL A2: calibrating since backup (0 -> non-zero) is normal; only losing calibration (non-zero -> 0) warns.
+      if (!calChangedFromBefore && srcPerf.calibrate !== 0 && afterPerf.calibrate === 0) sensorDiffers = true;
       const tripleMatched = perfTripleEqual(afterPerf, srcPerf)
         && afterPerf.axisV2Id === sw.axisV2Id
         && afterPerf.axisRangeMax === sw.rangeUm
@@ -1859,7 +1860,8 @@ export function compareAfterRestore(
       if (afterPerf.axisRangeMax !== srcPerf.axisRangeMax || afterPerf.axisCoefficient !== srcPerf.axisCoefficient) {
         switchDiffers++;
       }
-      if (afterPerf.calibrate !== srcPerf.calibrate || afterPerf.axisV2Id !== srcPerf.axisV2Id) {
+      // CAL-ALL A2: only non-zero -> 0 calibrate counts; 0 -> non-zero says nothing.
+      if ((srcPerf.calibrate !== 0 && afterPerf.calibrate === 0) || afterPerf.axisV2Id !== srcPerf.axisV2Id) {
         sensorDiffers = true;
       }
     }

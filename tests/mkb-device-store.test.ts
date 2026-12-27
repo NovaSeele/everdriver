@@ -725,10 +725,10 @@ describe('rows, names, model gating (M18), legend, and zero-key layout', () => {
   });
 });
 
-// ------------------------------------------------------------------ No W-12 & no notAllowed toast on generic
+// ------------------------------------------------------------------ W-12 & no notAllowed toast on generic
 
-describe('no W-12 and no notAllowed toast on generic (ae64-unlisted toast kept)', () => {
-  it('never sends 02 06 01 on generic even with a matching calibration flag, and shows no notAllowed toast', async () => {
+describe('W-12 on generic and no notAllowed toast on generic (ae64-unlisted toast kept)', () => {
+  it('sends 02 06 01 on generic with a matching calibration flag before init reads, clears it, and shows no notAllowed toast', async () => {
     vi.useFakeTimers({ toFake: [...FAKE_TIMERS] });
     // g60 uses DEFAULT_SERIAL [0x10..0xc0] -> serialHex '102030405060708090a0b0c0'.
     writeCalibrationFlag('102030405060708090a0b0c0');
@@ -738,10 +738,14 @@ describe('no W-12 and no notAllowed toast on generic (ae64-unlisted toast kept)'
 
     expect(device.connected).toBe(true);
     expect(device.info?.serialHex).toBe('102030405060708090a0b0c0');
-    expect(out.frames.some((f) => f[0] === 0x02 && f[1] === 0x06)).toBe(false);
+    const stopIdx = out.frames.findIndex((f) => f[0] === 0x02 && f[1] === 0x06 && f[2] === 0x01);
+    const featIdx = out.frames.findIndex((f) => f[0] === 0x01 && f[1] === 0x03);
+    expect(stopIdx).toBeGreaterThan(-1);
+    expect(featIdx).toBeGreaterThan(stopIdx);
     expect(device.staleCalibration).toBe(false);
-    expect(readCalibrationFlag()?.serial).toBe('102030405060708090a0b0c0');
-    expect(toasts()).toEqual([]);
+    expect(readCalibrationFlag()).toBeNull();
+    expect(toasts()).toEqual([tr('calibration.leftStopped')]);
+    expect(toasts().includes(tr('device.notAllowed'))).toBe(false);
   });
 
   it('ae64-unlisted still shows device.notAllowed toast and keeps AE64 rows', async () => {

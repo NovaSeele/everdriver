@@ -2,7 +2,6 @@
 import { defineStore } from 'pinia';
 import { computed, ref, shallowRef, watch } from 'vue';
 import { useDeviceStore } from './device';
-import { useCalibrationStore } from './calibration';
 import { useMkbwStore } from './mkbw';
 import { useToast } from '../components/ui/toast';
 import { t as tr } from '../i18n/vi';
@@ -78,7 +77,7 @@ export const useHistoryStore = defineStore('history', () => {
 
   /** No undo/redo while calibrating or during a generic write stop (DESIGN MKB §14.14 F15). */
   function locked(): boolean {
-    return suspended.value || useDeviceStore().calibrationLocked() || useCalibrationStore().phase !== 'idle' || genericStopped();
+    return suspended.value || useDeviceStore().calibrationBusy() || genericStopped();
   }
 
   /** Turn undo/redo off until the returned release is called (idempotent). */

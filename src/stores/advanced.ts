@@ -1139,9 +1139,14 @@ export const useAdvancedStore = defineStore('advanced', () => {
     if (failure) throw failure;
   }
 
+  /** CAL-ALL G1: forget cached `04 01` records so post-calibration writes never compare a stale `calibrate` byte. */
+  function forgetPerfCache(): void {
+    perfCache.clear();
+  }
+
   return {
     records, loading, loadedCount, loadError, loadedProfile, assignments, byKey,
     blockedCodeForKey, blockedCodeForAssignment,
-    load, performanceOf, conflictFor, save, remove, typeName,
+    load, performanceOf, forgetPerfCache, conflictFor, save, remove, typeName,
   };
 });

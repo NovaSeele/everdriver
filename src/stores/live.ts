@@ -9,6 +9,7 @@ import { markRaw, ref, watch } from 'vue';
 import { TransportTimeoutError, isRtMode } from '../protocol';
 import type { AxisDataType, Performance, PhysicalKey } from '../protocol';
 import { t as tr } from '../i18n/vi';
+import { useToast } from '../components/ui/toast';
 import { useDeviceStore } from './device';
 import { rangeMm, usePerformanceStore } from './performance';
 
@@ -804,6 +805,12 @@ export const useLiveStore = defineStore('live', () => {
   /** Start polling (no-op when running). Loads performance settings for the markers if needed. */
   function start(): void {
     if (running.value || !device.connected) return;
+    if (device.calibrationBusy()) {
+      const msg = tr('device.calibrating');
+      lastError.value = msg;
+      useToast().show(msg, 'warn');
+      return;
+    }
     running.value = true;
     lastError.value = null;
     noAnswer.value = false;

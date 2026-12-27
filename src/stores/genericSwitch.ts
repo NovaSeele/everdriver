@@ -188,6 +188,9 @@ export const useGenericSwitchStore = defineStore('genericSwitch', () => {
     if (!device.connected || device.support !== 'generic' || !(t instanceof BaseTransport)) {
       return 'notGeneric';
     }
+    if (device.calibrationBusy()) {
+      return 'busy';
+    }
     if (!skipBusy && (mkbw.restoreRunning || mkbw.switchOpRunning)) {
       return 'busy';
     }
@@ -828,7 +831,13 @@ export const useGenericSwitchStore = defineStore('genericSwitch', () => {
     // Synchronous claim before first await so double-press / concurrent calls get 'busy' with 0 frames.
     const releaseSwitchOp = mkbw.beginSwitchOp();
     if (!releaseSwitchOp) {
-      return { ok: false, saved: [], notSaved: allPlanIds, refusal: 'busy' };
+      return {
+        ok: false,
+        saved: [],
+        notSaved: allPlanIds,
+        refusal: 'busy',
+        ...(device.calibrationBusy() ? { reason: { reported: true, text: tr('device.calibrating'), source: 'own' as const } } : {}),
+      };
     }
 
     const startConn = device.connection;
@@ -984,7 +993,14 @@ export const useGenericSwitchStore = defineStore('genericSwitch', () => {
 
     const releaseSwitchOp = mkbw.beginSwitchOp();
     if (!releaseSwitchOp) {
-      return { ok: false, saved: [], notSaved: allIds, leftOut: [], refusal: 'busy' };
+      return {
+        ok: false,
+        saved: [],
+        notSaved: allIds,
+        leftOut: [],
+        refusal: 'busy',
+        ...(device.calibrationBusy() ? { reason: { reported: true, text: tr('device.calibrating'), source: 'own' as const } } : {}),
+      };
     }
 
     const isSessionLive = (): boolean => (

@@ -3,7 +3,7 @@
 // stops/timeouts with WR15/C1, persistent/noserial journal (§14.11, WR5, S2PB-4, S2PB-6), generic refusal
 // reasons (§14.13 S2PB-3), write-log data (§14.16), and sync runner hooks.
 // DESIGN MKB v6.23 §14.1–§14.16.
-import { defineStore } from 'pinia';
+import { defineStore, getActivePinia } from 'pinia';
 import { computed, reactive, ref, shallowRef, watch } from 'vue';
 import {
   BaseTransport, FAMILY, GENERIC_ROWS, HidTransport, LAYER_COUNT, LED_MATRIX_COLS, LED_MATRIX_ROWS,
@@ -49,6 +49,7 @@ import type {
 import { useToast } from '../components/ui/toast';
 import { recoveryToastAction } from '../lib/mkbwRoute';
 import { profileDisplayName, useDeviceStore } from './device';
+import { useCalibrationStore } from './calibration';
 import { useHistoryStore } from './history';
 import {
   BackupModeChangedError, GenericSideEffectError, JournalSaveError, PermanentSyncError, ReportedError, disarmDevVerifyFail, useSyncStore,
@@ -1117,8 +1118,14 @@ export const useMkbwStore = defineStore('mkbw', () => {
       && device.connected;
   });
 
+  const isCalibrating = (): boolean => device.calibrationBusy();
+
   /** Claims the session-scoped switch-operation flag synchronously, or returns `null` if busy / disconnected. */
   function beginSwitchOp(): (() => void) | null {
+    if (isCalibrating()) {
+      useToast().show(tr('device.calibrating'), 'error');
+      return null;
+    }
     if (restoreRunning.value || switchOpRunning.value) return null;
     const t = device.transport;
     if (!device.connected || device.support !== 'generic' || !(t instanceof BaseTransport)) return null;
@@ -1250,6 +1257,9 @@ export const useMkbwStore = defineStore('mkbw', () => {
   };
   /** DESIGN v6.49 P3: pending (queued or running) auto-on, case-3, or retryFactsRead tasks keyed by token. */
   const pendingBackupReads = shallowRef<ReadonlyMap<number, { conn: number; profile: number }>>(new Map());
+  /** CAL-ALL S3: any task queued or running on the facts chain for the current connection (rebackup, probe, replug check, etc.). */
+  const pendingFactsTasks = shallowRef<ReadonlyMap<number, number>>(new Map());
+  let factsTaskTokenSeq = 0;
   let backupReadTokenSeq = 0;
   function beginBackupRead(conn: number, profile: number): number {
     const token = ++backupReadTokenSeq;
@@ -1697,6 +1707,7 @@ export const useMkbwStore = defineStore('mkbw', () => {
     factsReadError.value = null;
     backupReplacedNoticeMsg.value = null;
     if (pendingBackupReads.value.size > 0) pendingBackupReads.value = new Map();
+    if (pendingFactsTasks.value.size > 0) pendingFactsTasks.value = new Map();
     writeLog.value = [];
     connFacts.value = null;
     profileFacts.value = null;
@@ -1846,6 +1857,15 @@ export const useMkbwStore = defineStore('mkbw', () => {
     const prof = device.activeProfile;
     for (const entry of pendingBackupReads.value.values()) {
       if (entry.conn === conn && entry.profile === prof) return true;
+    }
+    return false;
+  });
+
+  const factsTaskRunning = computed<boolean>(() => {
+    if (!device.connected || device.support !== 'generic') return false;
+    const conn = device.connection;
+    for (const c of pendingFactsTasks.value.values()) {
+      if (c === conn) return true;
     }
     return false;
   });
@@ -3001,6 +3021,12 @@ export const useMkbwStore = defineStore('mkbw', () => {
 
   /** Manual re-backup ("Sao lưu lại", §14.5 item 3, v6.44 (R-a), v6.44b V44-6, v6.45 C4C-R1): replaces the active profile's baseline. */
   function rebackupProfile(opts: { now?: Date } = {}): Promise<MkbwBackupExport> {
+    if (isCalibrating()) {
+      const m = msg('device.calibrating');
+      const text = formatMessage(m);
+      useToast().show(text, 'error');
+      return Promise.reject(new ReportedError(text, m));
+    }
     if (restoreRunning.value) {
       const m = msg('mkbw.restore.running');
       const text = formatMessage(m);
@@ -3060,6 +3086,10 @@ export const useMkbwStore = defineStore('mkbw', () => {
 
   /** Probing per-feature facts without saving a backup (useful for card checks or tests, v6.44 (R-a), v6.44b V44-6, v6.45 C4C-R1). */
   function probeFeatures(): Promise<void> {
+    if (isCalibrating()) {
+      useToast().show(tr('device.calibrating'), 'error');
+      return Promise.resolve();
+    }
     if (restoreRunning.value) {
       useToast().show(tr('mkbw.restore.running'), 'error');
       return Promise.resolve();
@@ -3229,6 +3259,10 @@ export const useMkbwStore = defineStore('mkbw', () => {
 
   /** "Đọc lại" button after a failed facts read or blocked dirty map (§14.3.1, v6.44 (R-a), v6.44b V44-6, v6.45 C4C-R1, DESIGN v6.49 P1 / P3 / D-1). */
   function retryFactsRead(): Promise<boolean> {
+    if (isCalibrating()) {
+      useToast().show(tr('device.calibrating'), 'error');
+      return Promise.resolve(false);
+    }
     if (restoreRunning.value) {
       useToast().show(tr('mkbw.restore.running'), 'error');
       return Promise.resolve(false);
@@ -3306,13 +3340,22 @@ export const useMkbwStore = defineStore('mkbw', () => {
       return Promise.reject(new ReportedError(tr('mkbw.restore.running')));
     }
     const readToken = opts.backupRead ? beginBackupRead(opts.backupRead.conn, opts.backupRead.profile) : null;
-    const releaseRead = (): void => {
-      if (readToken !== null) endBackupRead(readToken);
-    };
-    // §14.12 (v6.45 C4C-R1): record connection, keyboard key, and transport at enqueue time.
     const queuedConn = device.connection;
     const queuedKbKey = activeKbKey.value;
     const queuedTransport = device.transport;
+    const taskToken = ++factsTaskTokenSeq;
+    const nextTasks = new Map(pendingFactsTasks.value);
+    nextTasks.set(taskToken, queuedConn);
+    pendingFactsTasks.value = nextTasks;
+    const releaseRead = (): void => {
+      if (readToken !== null) endBackupRead(readToken);
+      if (pendingFactsTasks.value.has(taskToken)) {
+        const m = new Map(pendingFactsTasks.value);
+        m.delete(taskToken);
+        pendingFactsTasks.value = m;
+      }
+    };
+    // §14.12 (v6.45 C4C-R1): record connection, keyboard key, and transport at enqueue time.
     const run = (): Promise<T> => {
       const stale = !device.connected
         || device.support !== 'generic'
@@ -3330,8 +3373,7 @@ export const useMkbwStore = defineStore('mkbw', () => {
         if (opts.onProfileChanged) return Promise.resolve().then(() => opts.onProfileChanged!());
         return Promise.reject(new ReportedError(tr('mkbw.backup.profileChanged')));
       }
-      const p = fn();
-      return readToken === null ? p : p.finally(releaseRead);
+      return fn().finally(releaseRead);
     };
     const prev = pendingFactsRead;
     const result = prev ? prev.then(run, run) : run();
@@ -4700,6 +4742,18 @@ export const useMkbwStore = defineStore('mkbw', () => {
 
   /** Page-called "Đọc lại" replug check (§14.11, v6.44 (R-a), v6.44b V44-6, v6.45 C4C-R1): runs through the facts-task chain. */
   function runReplugCheck(): Promise<ReplugCheckResult> {
+    if (isCalibrating()) {
+      const text = tr('device.calibrating');
+      useToast().show(text, 'error');
+      return Promise.resolve({
+        checkedCount: 0,
+        stillDifferentCount: 0,
+        comparisons: [],
+        message: text,
+        profile: null,
+        failed: false,
+      });
+    }
     if (restoreRunning.value) {
       const msg = tr('mkbw.restore.running');
       useToast().show(msg, 'error');
@@ -4763,6 +4817,11 @@ export const useMkbwStore = defineStore('mkbw', () => {
    * existing baseline), sending only read frames and never touching `timeouts[kind]` (WR15/C1).
    */
   function keepCurrentValues(): Promise<{ ok: boolean; reason?: string }> {
+    if (isCalibrating()) {
+      const res = keepFail(msg('device.calibrating'));
+      useToast().show(res.reason, 'error');
+      return Promise.resolve(res);
+    }
     if (restoreRunning.value) {
       const res = keepFail(msg('mkbw.restore.running'));
       useToast().show(res.reason, 'error');
@@ -5823,6 +5882,7 @@ export const useMkbwStore = defineStore('mkbw', () => {
     if (!device.connected || device.support !== 'generic' || !(t instanceof BaseTransport) || !kbKey) {
       return tr('error.notConnected');
     }
+    if (isCalibrating()) return tr('device.calibrating');
     if (restoreRunning.value) return tr('mkbw.restore.running');
     if (switchOpRunning.value) return tr('mkbw.refusal.switching');
     const un = unreadableRecord.value;
@@ -6566,6 +6626,11 @@ export const useMkbwStore = defineStore('mkbw', () => {
    * Resolves `{ ok, message }` (with toast); rejects ONLY for pin (e) when the session ended before/at the slot.
    */
   async function runRestore(req: RestoreRequest): Promise<RestoreResult> {
+    if (isCalibrating()) {
+      const res = restoreResultOf(false, msg('device.calibrating'));
+      useToast().show(res.message, 'error');
+      return res;
+    }
     // Step 0: refuse a second restore or restore during a switch operation with 0 frames and no state change (kills MW7-21).
     if (restoreRunning.value || switchOpRunning.value) {
       const res = restoreResultOf(false, msg(switchOpRunning.value ? 'mkbw.refusal.switching' : 'mkbw.restore.running'));
@@ -6777,6 +6842,12 @@ export const useMkbwStore = defineStore('mkbw', () => {
   sync.setGenericHooks({
     beforeBatch(t, mode, jobs) {
       if (mode === 'restore') return;
+      // CAL-ALL G3: block direct generic batches while calibrating/locked (allow pre-start flush while phase is 'starting' and lock is off).
+      const pinia = getActivePinia();
+      const calPhase = pinia && 'calibration' in pinia.state.value ? useCalibrationStore().phase : 'idle';
+      if (device.calibrationLocked() || device.staleCalibration || calPhase === 'running' || calPhase === 'finishing') {
+        throw new PermanentSyncError(tr('device.calibrating'));
+      }
       // V14-1: union stored journal/stop BEFORE every write check so another tab's entry blocks immediately!
       syncUnionFromStorage(activeKbKey.value, activeNoSerial.value);
       if (hasBlockingJournal.value || !allGlobalChecksPass.value || sessionStop.value !== null) {
@@ -6873,6 +6944,7 @@ export const useMkbwStore = defineStore('mkbw', () => {
       syncProfileNamesFromTransport();
     },
     enqueueRefusal: (kind?: WriteKind) => {
+      if (isCalibrating()) return tr('device.calibrating');
       if (restoreRunning.value) return tr('mkbw.restore.running');
       if (switchOpRunning.value) return tr('mkbw.refusal.switching');
       // DESIGN v6.49 P2 / P3: refuse edits while a pending backup read covers them; never leave them queued.
@@ -6966,6 +7038,12 @@ export const useMkbwStore = defineStore('mkbw', () => {
     perfLedgerRev.value++;
   }
 
+  /** CAL-ALL G1: forget every cached `04 01` across all profiles so post-calibration writes never use an old `calibrate` byte. */
+  function forgetPerfReads(): void {
+    perfLedger.clear();
+    perfLedgerRev.value++;
+  }
+
   /** WR11 (v6.47, v6.47b): the latest `04 01` of key `row,col` on `profile` that this connection recorded, or undefined. */
   function profilePerfOf(profile: number, row: number, col: number): Performance | undefined {
     const p = perfLedger.get(`${profile}:${row},${col}`);
@@ -7007,6 +7085,7 @@ export const useMkbwStore = defineStore('mkbw', () => {
     baselineError,
     backupReplacedNotice,
     backupReading,
+    factsTaskRunning,
     factsReadDone,
     profileFactsReady,
     profileReadFailed,
@@ -7064,6 +7143,7 @@ export const useMkbwStore = defineStore('mkbw', () => {
     restoreFitCount,
     noteOpenMode,
     notePerfRead,
+    forgetPerfReads,
     profilePerfOf,
     refresh: bump,
   };
