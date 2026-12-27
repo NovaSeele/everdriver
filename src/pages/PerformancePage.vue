@@ -40,16 +40,10 @@ const TAB_COMPONENT: Record<PerfTab, Component> = {
 };
 const KEPT = ['TravelTab', 'AdvancedTab', 'SwitchTab'];
 
-/** The open tab. The router's beforeEach always puts a valid ?tab= on /performance; Calibration is hidden on generic (DESIGN MKB §9.2). */
-const tab = computed<PerfTab>(() => {
-  const picked = asPerfTab(route.query.tab) ?? storedTab() ?? 'travel';
-  return isGeneric.value && picked === 'calibration' ? 'travel' : picked;
-});
+/** The open tab. The router's beforeEach always puts a valid ?tab= on /performance. */
+const tab = computed<PerfTab>(() => asPerfTab(route.query.tab) ?? storedTab() ?? 'travel');
 // Opened through a link or an old bookmark also counts as the last-used tab.
 watch(tab, saveTab, { immediate: true });
-watch(() => [isGeneric.value, route.query.tab] as const, ([g, q]) => {
-  if (g && q === 'calibration') void router.replace({ query: { ...route.query, tab: 'travel' } });
-}, { immediate: true });
 // A session, or the transport still refusing writes after a failed stop (W-12, reader A): the other tabs stay locked.
 const calBusy = computed(() => cal.holdsWindow);
 
@@ -61,10 +55,9 @@ const TABS: { id: PerfTab; title: MessageKey; sub: MessageKey; icon: Component; 
   { id: 'calibration', title: 'swp.tabCalibration', sub: 'swp.tabCalibrationSub', icon: IconTarget, tone: 'var(--f-calibration)', scope: 'board' },
   { id: 'test', title: 'ptab.test', sub: 'ptab.testSub', icon: IconActivity, tone: 'var(--f-live)', scope: 'read' },
 ];
-const visibleTabs = computed(() => (isGeneric.value ? TABS.filter((x) => x.id !== 'calibration') : TABS));
 const profileName = computed(() => (profilesUnknown.value ? t('mkb.common.unknown') : device.profileNames[device.activeProfile] ?? ''));
 const scopeText = (s: Scope) => (s === 'profile' ? t('ptab.scopeProfile', { name: profileName.value }) : s === 'board' ? t('ptab.scopeBoard') : t('ptab.scopeRead'));
-const tabItems = computed(() => visibleTabs.value.map((x) => ({
+const tabItems = computed(() => TABS.map((x) => ({
   id: x.id, title: t(x.title), sub: t(x.sub), icon: x.icon, tone: x.tone, scope: scopeText(x.scope),
   disabled: calBusy.value && x.id !== 'calibration', hint: calBusy.value ? t('ptab.locked') : undefined,
 })));

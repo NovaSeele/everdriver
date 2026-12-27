@@ -263,6 +263,7 @@ const baseZh: Record<keyof typeof base, string> = {
   'news.updated': '已更新到 {version}。',
   'news.open': '新功能',
   'news.title': '{version} 新功能',
+  'news.v0100.1': '所有键盘均可在「性能 → 校准」中校准。',
   'news.v091.1': '修复：带灯带的键盘一直停在查看模式。',
   'news.v090.1': '备份、恢复全部 4 个配置，并可复制配置（AE64）。',
   'news.v090.2': '保存整个键盘的预设，用代码分享，并在按键之间复制参数。',

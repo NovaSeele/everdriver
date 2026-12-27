@@ -20,7 +20,7 @@ import PeakTable from './PeakTable.vue';
 import { ANNOUNCE_MS, CheckAnnouncer, checkScrollTarget, emptyCheckView, summarizeCheck } from './keyCheck';
 import type { CheckKind, CheckView } from './keyCheck';
 import { useKeyLock } from '../../composables/useKeyLock';
-import { attachDemoPress } from './demoPress';
+import { attachDemoPress, genericDemoPressOptions, isDemoPressTransport } from './demoPress';
 import Card from '../ui/Card.vue';
 import Button from '../ui/Button.vue';
 import IconButton from '../ui/IconButton.vue';
@@ -34,7 +34,7 @@ import { useSelectionStore } from '../../stores/selection';
 import { DEFAULT_RANGE_MM, rangeMm, usePerformanceStore } from '../../stores/performance';
 import { settingsFrom, useLiveStore } from '../../stores/live';
 import { isRtMode } from '../../protocol';
-import type { MockTransport, PhysicalKey } from '../../protocol';
+import type { PhysicalKey } from '../../protocol';
 import type { LedGlow } from '../../ledGlow';
 import { t } from '../../i18n/vi';
 import type { MessageKey } from '../../i18n/vi';
@@ -186,12 +186,14 @@ function heatSub(k: PhysicalKey) {
 /** In auto-follow there is no selection ring, so the followed key gets an accent bar. */
 const heatColor = (k: PhysicalKey) => (live.follow && k.id === live.focusId ? 'var(--acc)' : undefined);
 
-// ----- demo: PC keyboard drives the emulator (AE64 only, DESIGN MKB §8.8)
+// ----- demo: PC keyboard drives the emulator (AE64 layout, or layer-0 match on generic mocks: CAL-ALL A3)
 const demoKeys = ref(true);
 let detachDemo: (() => void) | null = null;
-watch(() => device.demo && !isGeneric.value && demoKeys.value && device.transport?.kind === 'mock', (on) => {
+watch(() => [device.demo && demoKeys.value && device.transport?.kind === 'mock', isGeneric.value, device.transport] as const, ([on, generic, transport]) => {
   detachDemo?.();
-  detachDemo = on ? attachDemoPress(device.transport as MockTransport) : null;
+  detachDemo = on && isDemoPressTransport(transport)
+    ? attachDemoPress(transport, generic ? genericDemoPressOptions(device, perf) : undefined)
+    : null;
 }, { immediate: true });
 
 // ----- key check (part C): deepest reading per key, full / short / not back to 0, key lock
@@ -629,7 +631,7 @@ function onTypeKey(e: KeyboardEvent) {
             @update:model-value="setFollow"
           />
           <Switch v-if="!live.follow" v-model="live.allKeys" class="toggle" :label="t('live.allKeys')" :title="t('live.allKeysHint')" />
-          <Switch v-if="device.demo && !isGeneric" v-model="demoKeys" class="toggle" :label="t('live.demoKeys')" :title="t('live.demoKeysHint')" />
+          <Switch v-if="device.demo" v-model="demoKeys" class="toggle" :label="t('live.demoKeys')" :title="t('live.demoKeysHint')" />
         </div>
       </Teleport>
       </template>
@@ -637,7 +639,7 @@ function onTypeKey(e: KeyboardEvent) {
 
     <p v-if="!view.touched && !live.noAnswer" class="start wall-plate" aria-live="polite">
       <span class="start__dot" />
-      {{ device.demo && !isGeneric && demoKeys ? t('live.startHintDemo') : t('live.startHint') }}
+      {{ device.demo && demoKeys ? t('live.startHintDemo') : t('live.startHint') }}
     </p>
     <p v-if="live.paused" class="status num wall-plate">{{ t('live.paused') }}</p>
     <p v-else-if="live.noAnswer" class="status wall-plate" role="status" data-testid="live-no-answer">

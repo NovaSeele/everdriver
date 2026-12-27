@@ -13,7 +13,7 @@ import {
 } from '@tabler/icons-vue';
 import KeyboardView from '../keyboard/KeyboardView.vue';
 import TabKeyboard from '../keyboard/TabKeyboard.vue';
-import { attachDemoPress } from '../live/demoPress';
+import { attachDemoPress, genericDemoPressOptions, isDemoPressTransport } from '../live/demoPress';
 import { checkScrollTarget } from '../live/keyCheck';
 import Card from '../ui/Card.vue';
 import Button from '../ui/Button.vue';
@@ -27,7 +27,7 @@ import { useRovingFocus } from '../../composables/useRovingFocus';
 import { useDeviceStore } from '../../stores/device';
 import { usePerformanceStore } from '../../stores/performance';
 import { useCalibrationStore } from '../../stores/calibration';
-import type { MockTransport, PhysicalKey } from '../../protocol';
+import type { PhysicalKey } from '../../protocol';
 import type { LedGlow } from '../../ledGlow';
 import { t } from '../../i18n/vi';
 
@@ -71,15 +71,15 @@ const pressedSet = computed(() => new Set(pressedIds.value));
 const shallowSet = computed(() => new Set(shallowIds.value));
 // Until a real frame is read every status would be 0 ("not calibrated"): neutral, unlit keys instead.
 const glow = (k: PhysicalKey) => (cal.loaded ? GLOW[shown(k.id)] : undefined);
-const statusText = (k: PhysicalKey) => (cal.loaded ? `${t(STATUS_TEXT[shown(k.id)])} · ${t('calibration.keyAdc', { n: cal.frame.adc[k.id] })}` : undefined);
+const statusText = (k: PhysicalKey) => (cal.loaded ? `${t(STATUS_TEXT[shown(k.id)])} · ${t('calibration.keyAdc', { n: cal.frame.adc[k.id] ?? 0 })}` : undefined);
 /** The key's current depth, filled from the top (as before). */
-const fill = (k: PhysicalKey) => (cal.loaded ? Math.min(1, cal.frame.route[k.id] / cal.rangeUm(k.id)) : 0);
+const fill = (k: PhysicalKey) => (cal.loaded ? Math.min(1, (cal.frame.route[k.id] ?? 0) / cal.rangeUm(k.id)) : 0);
 /** Rounded down (review D-ROUND-1): 94.6 % is "too shallow (under 95 %)" and must not read "95%". */
-const pct = (id: number) => `${Math.min(100, Math.floor((cal.peakRoute[id] / cal.rangeUm(id)) * 100))}%`;
+const pct = (id: number) => `${Math.min(100, Math.floor(((cal.peakRoute[id] ?? 0) / cal.rangeUm(id)) * 100))}%`;
 /** Raw ADC when asked; else the session's deepest %, on keys pressed in it (no "0%" on the rest, nothing before one). */
 function sublabel(k: PhysicalKey): string | undefined {
   if (!cal.loaded) return undefined;
-  if (showAdc.value) return String(cal.frame.adc[k.id]);
+  if (showAdc.value) return String(cal.frame.adc[k.id] ?? 0);
   return cal.peakTrusted && pressedSet.value.has(k.id) ? pct(k.id) : undefined;
 }
 const badgeIcon = (k: PhysicalKey) => (shallowSet.value.has(k.id) ? IconArrowBarToDown : undefined);
@@ -152,11 +152,24 @@ const right = computed<'attn' | 'ok' | 'wait' | 'empty' | null>(() => {
   return m === 'running' ? 'empty' : null;
 });
 const progress = computed(() => (running.value ? cal.newCount : shownCalibratedCount.value));
+const barScale = computed(() => (cal.loaded && cal.total > 0 ? Math.min(1, progress.value / cal.total) : 0));
 /** Failure text for a session that ended badly: says whether the keyboard may still be calibrating. */
-const sessionError = computed(() =>
-  cal.error ? `${t('calibration.failed', { error: cal.error })} ${cal.stopFailed ? t('calibration.stopFailed') : t('calibration.stoppedNotSaved')}` : null,
-);
+const sessionError = computed(() => {
+  if (cal.error) return `${t('calibration.failed', { error: cal.error })} ${cal.stopFailed ? t('calibration.stopFailed') : t('calibration.stoppedNotSaved')}`;
+  return cal.stopFailed ? t('calibration.stopFailed') : null;
+});
 const loadError = computed(() => (cal.error && !cal.loaded ? t('calibration.loadFailed', { error: cal.error }) : null));
+const retryingStop = ref(false);
+async function onRetryStop() {
+  if (retryingStop.value) return;
+  retryingStop.value = true;
+  try {
+    const ok = await cal.retryStop();
+    if (ok) toast.show(t('calibration.leftStoppedRetry'), 'success');
+  } finally {
+    retryingStop.value = false;
+  }
+}
 
 // ---- Marking a key from its chip: an accent ring on the key (this board does not select). One key; cleared when it
 // leaves the list, when a session starts, when the tab is left.
@@ -245,7 +258,10 @@ async function begin() {
   await cal.start();
   if (unmounted) { await cal.cancel(); return; }
   if (cal.error) { toast.show(sessionError.value ?? '', 'error'); return; }
-  if (cal.phase !== 'running') return;
+  if (cal.phase !== 'running') {
+    if (cal.startRefusal) toast.show(cal.startRefusal, 'error');
+    return;
+  }
   pinId.value = null;
   hadShallow = false;
   await nextTick();
@@ -368,9 +384,11 @@ watch(leaveOpen, async (open, was) => {
 
 // demo: PC keyboard presses bottom out the matching key
 let detachDemo: (() => void) | null = null;
-watch(() => device.demo && device.transport?.kind === 'mock', (on) => {
+watch(() => [device.demo && device.transport?.kind === 'mock', device.support === 'generic', device.transport] as const, ([on, generic, transport]) => {
   detachDemo?.();
-  detachDemo = on ? attachDemoPress(device.transport as MockTransport) : null;
+  detachDemo = on && isDemoPressTransport(transport)
+    ? attachDemoPress(transport, generic ? genericDemoPressOptions(device, perf) : undefined)
+    : null;
 }, { immediate: true });
 
 function warnLeave(e: BeforeUnloadEvent) {
@@ -436,7 +454,7 @@ onBeforeUnmount(() => {
       />
     <template #below><aside class="aside wall-plate">
       <p :id="keycapId" class="kblegend">
-        <span class="kl__item"><span class="kl__k">{{ t('sel.shows') }}:</span>{{ t('calibration.keycapColor') }}
+        <span class="kl__item kl__item--colors"><span class="kl__k">{{ t('sel.shows') }}:</span>{{ t('calibration.keycapColor') }}
           <span v-for="(c, s) in STATUS_COLOR" :key="c" class="lg"><i class="lg__sw" :style="{ '--led': c }" />{{ t(STATUS_TEXT[s]) }}</span></span>
         <span v-if="showAdc" class="kl__item"><span class="kl__num">2760</span> {{ t('calibration.keycapAdc') }}</span>
         <span v-else-if="cal.hasSession && cal.peakTrusted" class="kl__item"><span class="kl__num">86%</span> {{ t('calibration.keycapPct') }}</span>
@@ -467,7 +485,7 @@ onBeforeUnmount(() => {
           </div>
           <Button variant="primary" size="sm" :icon="IconActivity" @click="recheck">{{ t('calibration.recheck') }}</Button>
         </div>
-        <p v-else-if="shownUncalCount === 0" class="done" role="status"><IconCheck :size="14" />{{ t('calibration.allDone') }}</p>
+        <p v-else-if="shownUncalCount === 0" class="done" role="status"><IconCheck :size="14" />{{ t('calibration.allDone', { n: cal.total }) }}</p>
         <p v-else class="warn">{{ t('calibration.uncalibrated', { n: shownUncalCount }) }}</p>
       </div>
       <div ref="actionsEl" class="actions">
@@ -480,7 +498,7 @@ onBeforeUnmount(() => {
           :variant="mode === 'saved' ? 'secondary' : 'primary'"
           :icon="IconPlayerPlay"
           :loading="cal.phase === 'starting'"
-          :disabled="!device.boardAllowed || !cal.loaded"
+          :disabled="cal.startRefusal !== null || !cal.loaded"
           @click="confirmOpen = true"
         >
           {{ t('calibration.start') }}
@@ -496,10 +514,10 @@ onBeforeUnmount(() => {
           :fresh="cal.hasSession ? cal.sessionNewCount : null"
           :shallow="cal.hasSession ? shallowIds.length : null"
           :uncal="cal.loaded ? shownUncalCount : null"
-          :total="device.keys.length"
+          :total="cal.total"
         />
-        <p v-if="cal.loaded" class="sub">{{ running ? t('calibration.progressSession', { n: progress }) : t('calibration.progress', { n: progress }) }}</p>
-        <div class="bar" :class="{ 'bar--new': running }" aria-hidden="true"><span :style="{ transform: `scaleX(${cal.loaded ? progress / 64 : 0})` }" /></div>
+        <p v-if="cal.loaded" class="sub">{{ running ? t('calibration.progressSession', { n: progress, total: cal.total }) : t('calibration.progress', { n: progress, total: cal.total }) }}</p>
+        <div class="bar" :class="{ 'bar--new': running }" aria-hidden="true"><span :style="{ transform: `scaleX(${barScale})` }" /></div>
       </div>
       <div v-if="right === 'attn'" class="attn">
         <div class="attn__head"><span :id="attnId" class="micro">{{ t('calibration.attention') }}</span><span class="attn__n">{{ chips.length }}</span></div>
@@ -533,9 +551,21 @@ onBeforeUnmount(() => {
       <p v-else-if="right === 'empty'" class="empty">{{ t('calibration.noneYet') }}</p>
     </div>
 
-    <div v-if="(sessionError && cal.phase === 'idle') || !device.boardAllowed || device.demo" class="ses__notes">
-      <p v-if="sessionError && cal.phase === 'idle'" class="alert" role="alert"><IconAlertTriangle :size="14" />{{ sessionError }}</p>
-      <p v-if="!device.boardAllowed" class="warn">{{ t('calibration.readOnly') }}</p>
+    <div v-if="((sessionError || cal.tailError) && cal.phase === 'idle') || cal.startRefusal !== null || device.demo" class="ses__notes">
+      <div v-if="sessionError && cal.phase === 'idle'" class="alert" role="alert">
+        <IconAlertTriangle :size="14" />
+        <span class="alert__text">{{ sessionError }}</span>
+        <Button
+          v-if="cal.stopFailed && !device.staleCalibration"
+          size="sm"
+          variant="ghost"
+          :loading="retryingStop"
+          data-testid="cal-retry-stop"
+          @click="onRetryStop"
+        >{{ t('calibration.leftRetry') }}</Button>
+      </div>
+      <p v-if="cal.tailError && cal.phase === 'idle'" class="warn" role="alert" data-testid="cal-tail-error">{{ t('perf.loadFailed') }} {{ cal.tailError }}</p>
+      <p v-if="cal.startRefusal !== null" class="warn" data-testid="cal-start-refusal">{{ cal.startRefusal }}</p>
       <p v-if="device.demo" class="hint">{{ t('calibration.demoHint') }}</p>
     </div>
     <p class="sr-only" aria-live="polite">{{ announcement }}</p>
@@ -584,20 +614,21 @@ onBeforeUnmount(() => {
 .kbrow { margin-bottom: var(--s-4); }
 .kbrow :deep(.board) { border-radius: var(--r-panel); transition: box-shadow var(--t-slow) var(--ease); }
 .kbrow :deep(.board--live) { box-shadow: 0 0 0 1px var(--acc-line); }
-/* review D-PERF-1: the fill follows a ~15 Hz poll (66 ms), so its transform transition (--t-med) kept up to 64 fills animating
+/* review D-PERF-1: the fill follows a ~15 Hz poll (66 ms), so its transform transition (--t-med) kept every key's fill animating
    all session long and put the keys' % in composited layers over them. It jumps to each reading instead. */
 .kbrow :deep(.board .cap__fill) { transition: none; }
 
 /* D5. Row under the keyboard: keycap legend left (one item per meaning, items wrap whole), "Show raw ADC" right. */
-.aside { display: flex; flex-wrap: nowrap; align-items: flex-start; gap: var(--s-4); min-height: 36px; } /* = the Switch tab's selection bar */
+.aside { display: flex; flex-wrap: wrap; align-items: flex-start; gap: var(--s-2) var(--s-4); min-height: 36px; min-width: 0; } /* = the Switch tab's selection bar */
 :root[data-wall] .aside { align-items: center; } /* on its plate the text would hang above an empty strip */
 .kblegend {
-  flex: 1 1 auto; min-width: 0; margin: 0; display: flex; flex-wrap: wrap; align-items: baseline; gap: 0 var(--s-5);
+  flex: 1 1 240px; min-width: 0; margin: 0; display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px var(--s-5);
   font-size: var(--fs-label); line-height: 22px; color: var(--fg-2);
 }
 .kl__k { color: var(--fg-3); font-weight: 500; margin-right: 6px; }
 .kl__num { font-weight: 600; color: var(--fg-1); font-variant-numeric: tabular-nums; }
-.kl__item { white-space: nowrap; }
+.kl__item { white-space: nowrap; max-width: 100%; }
+.kl__item--colors { white-space: normal; display: inline-flex; flex-wrap: wrap; align-items: baseline; row-gap: 2px; }
 .kl__ico { display: inline-flex; vertical-align: -2px; margin-right: 3px; color: color-mix(in srgb, var(--warn) 60%, var(--fg-1)); }
 /* status swatch: a tiny glowing keycap in the status colour, the same recipe as part A's .cap--glow */
 .lg { display: inline-flex; align-items: center; gap: 5px; white-space: nowrap; vertical-align: top; margin-left: 6px; margin-right: 6px; color: var(--fg-1); }
@@ -610,13 +641,14 @@ onBeforeUnmount(() => {
   border: 1px solid color-mix(in srgb, var(--led) 65%, transparent);
   box-shadow: inset 0 -4px 6px -2px color-mix(in srgb, var(--led) 55%, transparent), 0 0 6px -1px color-mix(in srgb, var(--led) 50%, transparent);
 }
-.aside__adc { flex: none; margin-top: 1px; white-space: nowrap; }
+.aside__adc { flex: none; margin-left: auto; margin-top: 1px; white-space: nowrap; }
 
 .hint { color: var(--fg-3); font-size: var(--fs-label); }
 .keys { flex-basis: 100%; margin: 0; color: var(--fg-3); font-size: var(--fs-label); }
 .warn { color: var(--warn); font-size: var(--fs-label); }
 .alert {
   display: flex;
+  flex-wrap: wrap;
   gap: 6px;
   align-items: flex-start;
   margin: 0;
@@ -627,19 +659,20 @@ onBeforeUnmount(() => {
   font-size: var(--fs-label);
 }
 .alert svg { flex: none; margin-top: 1px; }
+.alert__text { flex: 1 1 200px; min-width: 0; }
 .done { display: flex; align-items: center; gap: 6px; color: var(--ok); font-size: var(--fs-label); }
 
 /* D3/D4. Session card: full width right under the keyboard, so the counters, the attention list and Finish stay on
    screen with the keyboard at 1280×720 once the page scrolls to the keyboard's top. */
-.progress { display: flex; flex-direction: column; gap: var(--s-4); margin-bottom: var(--s-4); container-type: inline-size; }
+.progress { display: flex; flex-direction: column; gap: var(--s-4); margin-bottom: var(--s-4); min-width: 0; container-type: inline-size; }
 .ses__top { display: flex; align-items: center; flex-wrap: wrap; gap: var(--s-3) var(--s-4); min-height: 34px; }
 .ses__state { flex: 1 1 320px; min-width: 0; }
 .ses__state > * { margin: 0; }
-.actions { display: flex; gap: var(--s-2); flex: none; margin-left: auto; }
+.actions { display: flex; flex-wrap: wrap; gap: var(--s-2); flex: none; margin-left: auto; }
 .ses__body { display: grid; grid-template-columns: minmax(0, 1fr); gap: var(--s-4) var(--s-6); align-items: start; }
 .ses__body--two { grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); }
 @container (max-width: 760px) { .ses__body--two { grid-template-columns: minmax(0, 1fr); } }
-.ses__stats { display: flex; flex-direction: column; gap: var(--s-2); }
+.ses__stats { display: flex; flex-direction: column; gap: var(--s-2); min-width: 0; }
 .ses__notes { display: flex; flex-direction: column; gap: var(--s-2); }
 .ses__notes > * { margin: 0; }
 .running { display: flex; align-items: center; gap: var(--s-2); margin: 0; color: var(--acc); font-size: var(--fs-label); font-weight: 500; }
@@ -723,4 +756,10 @@ onBeforeUnmount(() => {
 .steps li.now { color: var(--fg-1); }
 .steps li.now .steps__n { background: var(--acc); border-color: var(--acc); color: var(--on-acc); }
 .dlg-body { color: var(--fg-2); line-height: 1.55; }
+@container (max-width: 440px) {
+  .chip { height: auto; min-height: 26px; padding-top: 4px; padding-bottom: 4px; white-space: normal; }
+}
+@media (max-width: 480px) {
+  .kl__item { white-space: normal; }
+}
 </style>

@@ -298,7 +298,7 @@ describe('S3 UI: zero write commands across every generic page (kills M6)', () =
 });
 
 describe('S9 Per-page rules (DESIGN MKB §9.2, §7, §8, §11)', () => {
-  it('Overview & DeviceCard: displayName, features text (and "không trả lời"), no Calibration tile/shortcut, no demo picker', async () => {
+  it('Overview & DeviceCard: displayName, features text (and "không trả lời"), Calibration shortcut (no status tile), no demo picker', async () => {
     const { device } = await connectGeneric('g60');
     const router = makeRouter();
     await router.push('/overview');
@@ -321,11 +321,11 @@ describe('S9 Per-page rules (DESIGN MKB §9.2, §7, §8, §11)', () => {
     await flushPromises();
 
     expect(ov.find('.ovh__name').text()).toBe('Mock 60');
-    expect(ov.find('[data-ov="calibration"]').exists()).toBe(false);
+    expect(ov.findAll('.ovs > li')).toHaveLength(3); // Calibration status tile stays AE64 only
     expect(ov.find('.ovchk').exists()).toBe(false);
     expect(ov.find('[data-ov="features"]').exists()).toBe(true);
     expect(ov.find('[data-ov="features"]').text()).not.toContain(t('mkb.common.noAnswer'));
-    expect(ov.find('a[href="/calibration"]').exists()).toBe(false);
+    expect(ov.find('.ovl a[href="/performance?tab=calibration"]').exists()).toBe(true);
     expect(ov.find('.kb').attributes('aria-label')).toBe(t('keyboard.label', { model: 'Mock 60' }));
 
     // When unknown.features is true, features line shows "không trả lời"
@@ -464,27 +464,27 @@ describe('S9 Per-page rules (DESIGN MKB §9.2, §7, §8, §11)', () => {
     expect(item.find('.item__del').exists()).toBe(false);
   });
 
-  it('Calibration: absent from Performance tabs and redirects /calibration and /performance?tab=calibration to travel', async () => {
+  it('Calibration: present in Performance tabs and /calibration, /performance?tab=calibration and stored perfTab open calibration (CAL-ALL U1)', async () => {
     await connectGeneric('g60');
     localStorage.setItem('ae64.perfTab', 'calibration');
     const router = makeRouter();
 
     await router.push('/calibration');
     expect(router.currentRoute.value.path).toBe('/performance');
-    expect(router.currentRoute.value.query.tab).toBe('travel');
+    expect(router.currentRoute.value.query.tab).toBe('calibration');
 
     await router.push('/performance?tab=calibration');
     expect(router.currentRoute.value.path).toBe('/performance');
-    expect(router.currentRoute.value.query.tab).toBe('travel');
+    expect(router.currentRoute.value.query.tab).toBe('calibration');
 
     await router.push('/performance');
     await router.isReady();
-    expect(router.currentRoute.value.query.tab).toBe('travel');
+    expect(router.currentRoute.value.query.tab).toBe('calibration');
 
     const w = mount(RouterView, { global: { plugins: [router, pinia] }, attachTo: document.body });
     mounted.push(w);
     await flushPromises();
-    expect(w.findAll('[role="tab"]').map((el) => el.attributes('data-id'))).not.toContain('calibration');
+    expect(w.findAll('[role="tab"]').map((el) => el.attributes('data-id'))).toContain('calibration');
   });
 
   it('Profiles: disabled on generic; godd (count 6) and gmiss (no 02 03 01) show "không rõ"', async () => {

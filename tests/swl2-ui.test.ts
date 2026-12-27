@@ -789,7 +789,7 @@ describe('SwitchPicker question view, kept plan, double click, and running lock'
     footBtn(t('sw.apply', { n: 1 }))!.click();
     await flushPromises();
     expect(body().querySelector('.csw-ask b')?.textContent).toBe(t('swl.askTitle', { n: 1 }));
-    expect(body().querySelector('.csw-ask span')?.textContent).toBe(t('swl.askBody', { name: device.displayName }));
+    expect(body().querySelector('.csw-ask span')?.textContent).toBe(t('sw.askBody'));
     const yesBtn = footBtn(t('sw.askYes'))!;
     expect(document.activeElement).toBe(yesBtn);
 
@@ -1357,11 +1357,13 @@ describe('SwitchTab generic recalibration, forgotten rows, and other pages uncha
     w = mount(SwitchTab, { global: { plugins: [router] }, attachTo: document.body });
     await flushPromises();
 
-    // Recal strip present with exact text & "Đã hiệu chuẩn xong"
+    // Recal strip present with sw.uncalStatus, sw.recalGo and quieter "Đã hiệu chuẩn xong" (CAL-ALL U6)
     const recalStrip = w.find('[data-testid="switch-generic-recal"]');
     expect(recalStrip.exists()).toBe(true);
     const keyList = `${device.legend(k0)}, ${device.legend(k1)}`;
-    expect(recalStrip.text()).toContain(t('swl.recalStatus', { n: 2, keys: keyList, name: device.displayName }));
+    expect(recalStrip.text()).toContain(t('sw.uncalStatus', { n: 2, keys: keyList }));
+    expect(recalStrip.find('.swp__recal-go').text()).toBe(t('sw.recalGo'));
+    expect(recalStrip.find('[data-testid="switch-recal-clear-all"]').text()).toBe(t('swl.recalDone'));
     expect(w.text()).toContain(t('sel.flagged'));
 
     // Select 0 keys -> partial clear button ABSENT
@@ -1385,13 +1387,13 @@ describe('SwitchTab generic recalibration, forgotten rows, and other pages uncha
     expect(perf.needsCal).toEqual([k1.id]);
     expect(w.find('[data-testid="switch-recal-clear-sel"]').exists()).toBe(false);
 
-    // Check Overview, Travel, PerformancePage on generic while k1 is still in needsCal -> unchanged (no cal tab, no uncal card/flag)
+    // Check Overview, Travel, PerformancePage on generic while k1 is still in needsCal (CAL-ALL U1: shortcut & tab shown; status tile & keycap flags stay AE64 only)
     w.unmount();
     w = null;
 
     const ov = mount(OverviewPage, { global: { plugins: [router] } });
     await flushPromises();
-    expect(ov.text()).not.toContain(t('swp.tabCalibration'));
+    expect(ov.find('.ovl a[href="/performance?tab=calibration"]').exists()).toBe(true);
     expect(ov.text()).not.toContain(t('ov.calMissing', { n: 1 }));
     expect(ov.text()).not.toContain(t('sel.flagged'));
     ov.unmount();
@@ -1404,8 +1406,8 @@ describe('SwitchTab generic recalibration, forgotten rows, and other pages uncha
     const pp = mount(PerformancePage, { global: { plugins: [router] } });
     await flushPromises();
     const perfTabs = pp.findAll('[role="tab"]');
-    expect(perfTabs.map((el) => el.text())).not.toContain(t('swp.tabCalibration'));
-    expect(pp.find('[role="tab"][data-id="calibration"]').exists()).toBe(false);
+    expect(perfTabs.map((el) => el.text())).toContain(t('swp.tabCalibration'));
+    expect(pp.find('[role="tab"][data-id="calibration"]').exists()).toBe(true);
     pp.unmount();
 
     // Re-mount SwitchTab and click "Đã hiệu chuẩn xong" -> clears remaining k1
@@ -1655,7 +1657,6 @@ describe('AE64 invariance and SWL-2d i18n completeness', () => {
       'swl.downloadBackup',
       'swl.noSerialAllUnknown',
       'swl.askTitle',
-      'swl.askBody',
       'swl.askNo',
       'swl.op.running',
       'swl.op.ok',
@@ -1678,7 +1679,6 @@ describe('AE64 invariance and SWL-2d i18n completeness', () => {
       'swl.ret.askTitle',
       'swl.ret.askYes',
       'swl.ret.ok',
-      'swl.recalStatus',
       'swl.recalDone',
       'swl.recalDoneSel',
       'swl.forgottenRow',
@@ -1703,11 +1703,13 @@ describe('AE64 invariance and SWL-2d i18n completeness', () => {
       .join('\n');
     const allSrc = allSrcFiles.map((f) => fs.readFileSync(f, 'utf8')).join('\n');
 
-    // swl.whyLater deleted from all 3 locales and all src/
-    expect('swl.whyLater' in viMessages).toBe(false);
-    expect('swl.whyLater' in enMessages).toBe(false);
-    expect('swl.whyLater' in zhMessages).toBe(false);
-    expect(allSrc).not.toContain('swl.whyLater');
+    // swl.whyLater, swl.askBody and swl.recalStatus deleted from all 3 locales and all src/
+    for (const removed of ['swl.whyLater', 'swl.askBody', 'swl.recalStatus']) {
+      expect(removed in viMessages, `vi:${removed}`).toBe(false);
+      expect(removed in enMessages, `en:${removed}`).toBe(false);
+      expect(removed in zhMessages, `zh:${removed}`).toBe(false);
+      expect(allSrc, removed).not.toContain(removed);
+    }
 
     for (const key of NEW_KEYS) {
       const v = viMessages[key];

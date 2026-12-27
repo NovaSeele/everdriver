@@ -139,7 +139,8 @@ describe('pure version comparison, help lookup and startup decisions', () => {
     expect(entryForHelp('0.9.0')?.version).toBe('0.9.0');
     expect(entryForHelp('0.9.0+20261225')?.items).toHaveLength(4);
     expect(entryForHelp('0.9.1')).toEqual({ version: '0.9.1', items: ['news.v091.1'] });
-    expect(entryForHelp('0.10.0')?.version).toBe('0.9.1');
+    expect(entryForHelp('0.10.0')).toEqual({ version: '0.10.0', items: ['news.v0100.1'] });
+    expect(entryForHelp('0.11.0')?.version).toBe('0.10.0');
     const withSilentPatch: WhatsNewEntry[] = [{ version: '0.9.2', items: [] }, ...WHATS_NEW];
     expect(entryForHelp('0.9.2', withSilentPatch)).toBeNull();
   });

@@ -265,6 +265,7 @@ export const base = {
   'news.updated': 'Đã cập nhật lên {version}.',
   'news.open': 'Có gì mới',
   'news.title': 'Có gì mới trong {version}',
+  'news.v0100.1': 'Hiệu chuẩn được trên mọi bàn phím, ở Hiệu năng → Hiệu chuẩn.',
   'news.v091.1': 'Sửa lỗi bàn phím có dải đèn viền bị kẹt ở Chế độ xem.',
   'news.v090.1': 'Sao lưu, khôi phục cả 4 profile và chép profile (AE64).',
   'news.v090.2': 'Lưu mẫu cả bàn phím, chia sẻ bằng mã, chép thông số giữa các phím.',

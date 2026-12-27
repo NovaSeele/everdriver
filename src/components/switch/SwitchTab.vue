@@ -415,18 +415,14 @@ const verifyMm = computed(() => (perf.verify ? mm(perf.verify.rangeUm) : ''));
             <Segmented v-model="capViewModel" size="sm" :label="t('swp.capView')" :labelledby="capViewId" :options="capViewOptions" />
           </template>
 
-          <div v-if="!isGeneric && perf.needsCal.length" class="swp__recal" role="status">
+          <div v-if="perf.needsCal.length" class="swp__recal" role="status" :data-testid="isGeneric ? 'switch-generic-recal' : undefined">
             <IconAlertTriangle :size="16" aria-hidden="true" />
             <span class="swp__recal-text">
-              {{ t('sw.uncalStatus', { n: perf.needsCal.length, keys: uncalKeys }) }}
-              <button type="button" class="swp__recal-go" @click="recalibrate">{{ t('sw.recalGo') }}</button>
-            </span>
-          </div>
-          <div v-else-if="isGeneric && perf.needsCal.length" class="swp__recal" role="status" data-testid="switch-generic-recal">
-            <IconAlertTriangle :size="16" aria-hidden="true" />
-            <span class="swp__recal-text">
-              {{ t('swl.recalStatus', { n: perf.needsCal.length, keys: uncalKeys }) }}
-              <Button variant="secondary" size="sm" data-testid="switch-recal-clear-all" @click="perf.clearRecal([...perf.needsCal])">{{ t('swl.recalDone') }}</Button>
+              <span>{{ t('sw.uncalStatus', { n: perf.needsCal.length, keys: uncalKeys }) }}</span>
+              <span class="swp__recal-acts">
+                <button type="button" class="swp__recal-go" @click="recalibrate">{{ t('sw.recalGo') }}</button>
+                <Button v-if="isGeneric" variant="ghost" size="sm" data-testid="switch-recal-clear-all" @click="perf.clearRecal([...perf.needsCal])">{{ t('swl.recalDone') }}</Button>
+              </span>
             </span>
           </div>
 
@@ -529,6 +525,7 @@ const verifyMm = computed(() => (perf.verify ? mm(perf.verify.rangeUm) : ''));
 }
 .swp__recal > svg { flex: none; color: var(--warn); margin-top: 1px; }
 .swp__recal-text { flex: 1; display: flex; flex-direction: column; gap: 6px; align-items: flex-start; }
+.swp__recal-acts { display: flex; flex-wrap: wrap; align-items: center; gap: var(--s-2) var(--s-3); }
 .swp__recal-go { border: 0; padding: 0; background: none; color: var(--fg-1); font: inherit; font-weight: 600; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; }
 
 /* Check strip (§11.2) */

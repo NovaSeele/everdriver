@@ -13,16 +13,16 @@ export interface WhatsNewEntry {
 /** Newest first, 0 to 4 short lines each. An entry with `items: []` shows neither toast nor help section. */
 export const WHATS_NEW: readonly WhatsNewEntry[] = [
   {
+    version: '0.10.0',
+    items: ['news.v0100.1'],
+  },
+  {
     version: '0.9.1',
     items: ['news.v091.1'],
   },
   {
     version: '0.9.0',
     items: ['news.v090.1', 'news.v090.2', 'news.v090.3', 'news.v090.4'],
-  },
-  {
-    version: '0.8.2',
-    items: [],
   },
 ];
 

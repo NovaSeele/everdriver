@@ -442,8 +442,8 @@ describe('7. T-8: English plurals for n = 1 and n = 2', () => {
       key: 'calibration.result',
       oneParams: { n: 1 },
       twoParams: { n: 2 },
-      one: 'Calibration saved for 1 key.',
-      two: 'Calibration saved for 2 keys.',
+      one: 'Calibrated 1 key.',
+      two: 'Calibrated 2 keys.',
     },
     {
       key: 'calibration.finishShallow',

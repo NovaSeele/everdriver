@@ -164,7 +164,7 @@ Khác với driver của nhà sản xuất vốn tự động tải phiên bản
 - Cài đặt chung (OS, tắt đèn, chống rung) ghi trực tiếp như driver gốc, không commit. Đổi polling rate luôn là
   lệnh cuối cùng của phiên (bàn phím khởi động lại cổng USB), sau đó ứng dụng tự kết nối lại; polling rate
   không được khôi phục từ file sao lưu.
-- Nếu calibrate bị gián đoạn, ứng dụng vẫn gửi lệnh dừng calibrate (không lưu).
+- Nếu calibrate bị gián đoạn, ứng dụng vẫn gửi lệnh dừng calibrate.
 - Nếu đang mở driver gốc (hub.xsyd.top) ở tab khác, hãy đóng nó trước khi kết nối.
 
 ## Tài liệu

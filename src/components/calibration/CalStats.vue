@@ -1,5 +1,5 @@
 <script setup lang="ts">
-// The four counters of a calibration session (DESIGN D §3.5): pressed n/64 · newly calibrated · too shallow · not
+// The four counters of a calibration session (DESIGN D §3.5): pressed n/{total} · newly calibrated · too shallow · not
 // calibrated. The same cell look as part C's health check counters, so the two pages read alike. null = no session (or
 // not read yet): a dash, with "no session yet" for screen readers.
 import { t } from '../../i18n/vi';
@@ -46,6 +46,7 @@ defineProps<{
    and the card grew 16 px, out of the screen while running. Narrower side padding in a narrow grid keeps one line. */
 .cs { container-type: inline-size; }
 @container (max-width: 500px) { .cs > div { padding-left: var(--s-2); padding-right: var(--s-2); } }
+@container (max-width: 380px) { .cs { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
 .cs dt { font-size: var(--fs-caption); color: var(--fg-3); line-height: 1.3; }
 .cs dd { margin: 0; font-size: var(--fs-hero); font-weight: 600; letter-spacing: -0.01em; line-height: 1.1; font-variant-numeric: tabular-nums; color: var(--fg-1); }
 .cs dd small { margin-left: 2px; font-size: var(--fs-label); font-weight: 500; color: var(--fg-3); letter-spacing: 0; }

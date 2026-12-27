@@ -184,7 +184,7 @@ describe('CSW Test 11 (UI): CalibrationView recal list + chipSwitch, and needsCa
     const statValues = () => w.findAll('.cs dd').map((d) => (d.classes('is-none') ? d.find('[aria-hidden="true"]').text() : d.text()));
     expect(statValues()).toEqual(['—', '—', '—', '3']);
     expect(w.find('.ses__state .warn').text()).toBe(t('calibration.uncalibrated', { n: 3 }));
-    expect(w.find('.ses__stats .sub').text()).toBe(t('calibration.progress', { n: 61 }));
+    expect(w.find('.ses__stats .sub').text()).toBe(t('calibration.progress', { n: 61, total: 64 }));
 
     // Chips: W & A get chipSwitch; S gets chipUncal
     const chips = w.findAll('.chip--uncal');

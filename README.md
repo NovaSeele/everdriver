@@ -173,7 +173,7 @@ updates itself**. The app keeps running the version it has until the user checks
 - Global settings (OS, lights off, debounce) are written directly like the original driver, without a commit.
   A polling rate change is always the last command of a session (the keyboard restarts its USB port), after
   which the app reconnects; the polling rate is not restored from backup files.
-- If a calibration is interrupted, the app still sends the stop-calibration command (without saving).
+- If a calibration is interrupted, the app still sends the stop-calibration command.
 - If the original driver (hub.xsyd.top) is open in another tab, close it before connecting.
 
 ## Docs

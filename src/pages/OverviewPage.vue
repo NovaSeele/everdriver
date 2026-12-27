@@ -138,7 +138,7 @@ const SHORTCUTS = computed(() => {
     { to: PROFILES, icon: IconStack2, tone: 'var(--f-profiles)', name: 'page.profiles', desc: 'ov.dProfiles' },
     { to: '/settings', icon: IconSettings, tone: 'var(--f-settings)', name: 'page.settings', desc: 'ov.dSettings' },
   ];
-  return all.filter((s) => (hasProfiles || s.to !== PROFILES) && (!isGeneric.value || s.to !== CALIBRATION));
+  return hasProfiles ? all : all.filter((s) => s.to !== PROFILES);
 });
 
 // ----- device line (§3.9)

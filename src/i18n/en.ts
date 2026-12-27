@@ -261,6 +261,7 @@ const baseEn: Record<keyof typeof base, string> = {
   'news.updated': 'Updated to {version}.',
   'news.open': "What's new",
   'news.title': "What's new in {version}",
+  'news.v0100.1': 'Calibrate any keyboard under Performance → Calibration.',
   'news.v091.1': 'Fixed: keyboards with a light strip were stuck in View mode.',
   'news.v090.1': 'Back up and restore all 4 profiles, and copy a profile (AE64).',
   'news.v090.2': 'Save presets for the whole keyboard, share them by code, copy values between keys.',

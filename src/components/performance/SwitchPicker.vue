@@ -1939,7 +1939,7 @@ function onInnerEscape(e: KeyboardEvent) {
                 <IconAlertTriangle :size="16" aria-hidden="true" />
                 <div class="csw-ask__text">
                   <b :id="askTitleId">{{ t('swl.askTitle', { n: genericShownPlan.keys.length }) }}</b>
-                  <span :id="askBodyId">{{ t('swl.askBody') }}</span>
+                  <span :id="askBodyId">{{ t('sw.askBody') }}</span>
                 </div>
               </div>
               <p v-if="running" class="swp__info" role="status" data-testid="switch-op-running">

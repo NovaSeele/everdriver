@@ -17,9 +17,9 @@ import type { VizState } from '../components/gamepad/GamepadViz.vue';
 import { useGamepadActions } from '../components/gamepad/actions';
 import { SHORT, indexOfKey, longNameOf, physKey, toneOfIndex } from '../components/gamepad/outputs';
 import '../components/gamepad/gamepad.css';
-import { attachDemoPress } from '../components/live/demoPress';
+import { attachDemoPress, isDemoPressTransport } from '../components/live/demoPress';
 import { GP_CONTROLS, GP_KEY_COUNT, GP_LEVEL_MAX, gamepadOutputs, toStandardGamepad } from '../protocol/gamepad';
-import type { MockTransport, PhysicalKey } from '../protocol';
+import type { PhysicalKey } from '../protocol';
 import { useDeviceStore } from '../stores/device';
 import { useGamepadStore } from '../stores/gamepad';
 import { useLiveStore } from '../stores/live';
@@ -188,7 +188,7 @@ function startReading(): void {
   if (liveAllKeys === null) liveAllKeys = live.allKeys;
   live.allKeys = true;
   live.start();
-  if (device.demo && !isGeneric.value && device.transport?.kind === 'mock' && !detachDemo) detachDemo = attachDemoPress(device.transport as MockTransport, { spareControls: true });
+  if (device.demo && !isGeneric.value && device.transport?.kind === 'mock' && isDemoPressTransport(device.transport) && !detachDemo) detachDemo = attachDemoPress(device.transport, { spareControls: true });
   if (!raf) raf = requestAnimationFrame(sample);
 }
 function stopReading(): void {
