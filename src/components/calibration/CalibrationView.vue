@@ -161,11 +161,15 @@ const sessionError = computed(() => {
   return cal.stopFailed ? t('calibration.stopFailed') : null;
 });
 const loadError = computed(() => (cal.error && !cal.loaded ? t('calibration.loadFailed', { error: cal.error }) : null));
+/** The keyboard may still be calibrating: the notes carry "Try again" (the device card hides its own when narrow). */
+const stopPending = computed(() => cal.phase === 'idle' && (cal.stopFailed || device.staleCalibration));
+const alertText = computed(() => (cal.phase !== 'idle' ? null : device.staleCalibration ? t('calibration.leftStopFailed') : sessionError.value));
 const retryingStop = ref(false);
 async function onRetryStop() {
   if (retryingStop.value) return;
   retryingStop.value = true;
   try {
+    if (device.staleCalibration) { await device.retryLeftCalibration(); return; } // shows its own message
     const ok = await cal.retryStop();
     if (ok) toast.show(t('calibration.leftStoppedRetry'), 'success');
   } finally {
@@ -553,12 +557,12 @@ onBeforeUnmount(() => {
       <p v-else-if="right === 'empty'" class="empty">{{ t('calibration.noneYet') }}</p>
     </div>
 
-    <div v-if="((sessionError || cal.tailError) && cal.phase === 'idle') || cal.startRefusal !== null || device.demo" class="ses__notes">
-      <div v-if="sessionError && cal.phase === 'idle'" class="alert" role="alert">
+    <div v-if="alertText || (cal.tailError && cal.phase === 'idle') || cal.startRefusal !== null || device.demo" class="ses__notes">
+      <div v-if="alertText" class="alert" role="alert">
         <IconAlertTriangle :size="14" />
-        <span class="alert__text">{{ sessionError }}</span>
+        <span class="alert__text">{{ alertText }}</span>
         <Button
-          v-if="cal.stopFailed && !device.staleCalibration"
+          v-if="stopPending"
           size="sm"
           variant="ghost"
           :loading="retryingStop"
@@ -567,7 +571,7 @@ onBeforeUnmount(() => {
         >{{ t('calibration.leftRetry') }}</Button>
       </div>
       <p v-if="cal.tailError && cal.phase === 'idle'" class="warn" role="alert" data-testid="cal-tail-error">{{ t('perf.loadFailed') }} {{ cal.tailError }}</p>
-      <p v-if="cal.startRefusal !== null" class="warn" data-testid="cal-start-refusal">{{ cal.startRefusal }}</p>
+      <p v-if="cal.startRefusal !== null && !stopPending" class="warn" data-testid="cal-start-refusal">{{ cal.startRefusal }}</p>
       <p v-if="device.demo" class="hint">{{ t('calibration.demoHint') }}</p>
     </div>
     <p class="sr-only" aria-live="polite">{{ announcement }}</p>
@@ -762,6 +766,6 @@ onBeforeUnmount(() => {
   .chip { height: auto; min-height: 26px; padding-top: 4px; padding-bottom: 4px; white-space: normal; }
 }
 @media (max-width: 480px) {
-  .kl__item { white-space: normal; }
+  :global(.shell--generic .kblegend .kl__item) { white-space: normal; }
 }
 </style>

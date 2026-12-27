@@ -866,5 +866,24 @@ describe('CAL-ALL §6.6, S4, G2 & tailError: every A4 quirk, retries, and tail f
     expect(cal.tailError).toBe(perf.loadError);
     expect(device.calibrationLocked()).toBe(false);
     expect(readCalibrationFlag()).toBeNull();
+
+    // No values: nothing can be edited, so nothing reaches the lock and no session stop follows.
+    const mkbw = useMkbwStore();
+    const k0 = device.keys[0];
+    expect(perf.values[k0.id]).toBeUndefined();
+    const from = mock.frameLog.length;
+    expect(perf.apply([k0.id], () => ({ normalPress: 1.4 }), 'no values')).toBe(0);
+    await useSyncStore().flush();
+    expect(mock.frameLog.slice(from).some((f) => f.req[0] === 0x04 && f.req[1] === 0x02)).toBe(false);
+    expect(mkbw.sessionStop).toBeNull();
+
+    // "Reload" (the Travel page's button) brings editing back.
+    activeMut = null;
+    await perf.load(true);
+    expect(perf.loadError).toBeNull();
+    expect(perf.apply([k0.id], () => ({ normalPress: 1.4 }), 'after reload')).toBe(1);
+    await useSyncStore().flush();
+    expect([mkbw.sessionStop, mkbw.boardStop]).toEqual([null, null]);
+    expect((await mock.getPerformance(k0)).normalPress).toBeCloseTo(1.4, 2);
   });
 });

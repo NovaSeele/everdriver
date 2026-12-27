@@ -188,18 +188,18 @@ afterEach(async () => {
 // ------------------------------------------------------------------ Brief §6 item 3: start refusals & post-flush refusal
 
 describe('CAL-ALL §6.3: startRefusal and start() refuse with 0 frames', () => {
-  it('refuses in view mode (writesEnabled false) with calibration.readOnly', async () => {
+  it('refuses while writes are off, without calling the keyboard view only (G8)', async () => {
     const { mkbw, mock, cal } = await connectGeneric('g60');
     mkbw.writesEnabled = false;
     mock.endGenericWrites();
     mkbw.refresh();
 
-    expect(cal.startRefusal).toBe(tr('calibration.readOnly'));
+    expect(cal.startRefusal).toBe(tr('device.busy'));
     const from = mock.frameLog.length;
     await cal.start();
     expect(mock.frameLog.length).toBe(from);
     expect(cal.phase).toBe('idle');
-    expect(cal.error).toBe(tr('calibration.readOnly'));
+    expect(cal.error).toBe(tr('device.busy'));
     expect(readCalibrationFlag()).toBeNull();
   });
 
@@ -218,7 +218,7 @@ describe('CAL-ALL §6.3: startRefusal and start() refuse with 0 frames', () => {
     localStorage.setItem(recKey, JSON.stringify(rec));
     mkbw.refresh();
 
-    expect(cal.startRefusal).not.toBeNull();
+    expect(cal.startRefusal).toBe(tr('mkbw.refusal.journalBlocking', { k: 1 }));
     const from = mock.frameLog.length;
     await cal.start();
     expect(mock.frameLog.length).toBe(from);
@@ -389,7 +389,7 @@ describe('CAL-ALL §6.3: startRefusal and start() refuse with 0 frames', () => {
     // godd with default profileCount=6: writesActive may be true for rgbSleep, but perf is off -> refused with 0 frames.
     const g2 = await connectGeneric('godd');
     expect(g2.mkbw.canWriteKind('perf')).toBe(false);
-    expect(g2.cal.startRefusal).toBe(tr('calibration.readOnly'));
+    expect(g2.cal.startRefusal).toBe(tr('mkbw.feat.profiles', { n: 6 }));
     const from2 = g2.mock.frameLog.length;
     await g2.cal.start();
     expect(g2.mock.frameLog.length).toBe(from2);
@@ -408,7 +408,7 @@ describe('CAL-ALL §6.3: startRefusal and start() refuse with 0 frames', () => {
     await cal.start();
     expect(mock.frameLog.length).toBe(from);
     expect(cal.phase).toBe('idle');
-    expect(cal.error).toBe(tr('calibration.readOnly'));
+    expect(cal.error).toBe(tr('device.busy'));
     expect(readCalibrationFlag()).toBeNull();
   });
 
@@ -428,7 +428,7 @@ describe('CAL-ALL §6.3: startRefusal and start() refuse with 0 frames', () => {
     const probeP = mkbw.probeFeatures();
     await until(() => mkbw.factsTaskRunning && typeof releaseProbe === 'function');
 
-    expect(cal.startRefusal).toBe(mkbw.refusalReason('perf'));
+    expect(cal.startRefusal).toBe(tr('device.busy'));
     const beforeCal = mock.frameLog.filter((f) => f.req[0] === 0x02 && f.req[1] === 0x06).length;
     await cal.start();
     expect(mock.frameLog.filter((f) => f.req[0] === 0x02 && f.req[1] === 0x06).length).toBe(beforeCal);
@@ -468,11 +468,11 @@ describe('CAL-ALL §6.3: startRefusal and start() refuse with 0 frames', () => {
     expect(cal.phase).toBe('running');
     expect(cal.startRefusal).toBeNull();
 
-    // First stop drops -> returns to idle with stopFailed -> immediately reports device.calibrating.
+    // First stop drops -> returns to idle with stopFailed -> immediately reports the stop that is owed (G7).
     expect(await cal.finish()).toBe(false);
     expect(cal.phase).toBe('idle');
     expect(cal.stopFailed).toBe(true);
-    expect(cal.startRefusal).toBe(tr('device.calibrating'));
+    expect(cal.startRefusal).toBe(tr('calibration.leftStopFailed'));
 
     // retryStop succeeds -> returns to idle -> immediately clears startRefusal without waiting for statsTick.
     expect(await cal.retryStop()).toBe(true);

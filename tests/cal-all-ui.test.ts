@@ -142,7 +142,8 @@ describe('U1: Calibration tab, route, redirect and Overview shortcut on every wr
 // ================================================================== 2. U2: View mode & reading backup & begin() refusal
 
 describe('U2: Start button disabled with startRefusal reason in view mode and while reading backup', () => {
-  it('generic view mode: opens, shows key states, disables Start, displays startRefusal reason', async () => {
+  // No Web Locks here, so writes stay off: the page names that reason, not "view only" (G8).
+  it('generic with writes off: opens, shows key states, disables Start, displays startRefusal reason', async () => {
     const device = useDeviceStore();
     await device.connectGenericMock('g60', { latencyMs: 0 });
     const cal = useCalibrationStore();
@@ -162,8 +163,8 @@ describe('U2: Start button disabled with startRefusal reason in view mode and wh
     // Start button is disabled and startRefusal text is shown
     const startBtn = w.findAll('.ses__top .actions button').find((b) => b.text() === t('calibration.start'))!;
     expect((startBtn.element as HTMLButtonElement).disabled).toBe(true);
-    expect(cal.startRefusal).toBe(t('calibration.readOnly'));
-    expect(w.find('[data-testid="cal-start-refusal"]').text()).toBe(t('calibration.readOnly'));
+    expect(cal.startRefusal).toBe(t('mkbw.e6.noLocks'));
+    expect(w.find('[data-testid="cal-start-refusal"]').text()).toBe(t('mkbw.e6.noLocks'));
   });
 
   it('reading the backup: disables Start and shows the backup-reading refusal reason', async () => {
@@ -375,10 +376,18 @@ describe('stopFailed retry button, tailError warning, and U5 odd statuses', () =
     expect(w.find('.ses__notes .alert').text()).toContain(t('calibration.stopFailed'));
     expect(useToast().items.value).toHaveLength(0);
 
-    // When device.staleCalibration is on, DeviceCard already has the button: do not show a second one
+    // A left-over stop (W-12): the button stays here too, because the device card hides its own when narrow. One text, not two.
     device.staleCalibration = true;
     await nextTick();
-    expect(retryBtn().exists()).toBe(false);
+    expect(retryBtn().exists()).toBe(true);
+    expect(w.find('.ses__notes .alert .alert__text').text()).toBe(t('calibration.leftStopFailed'));
+    expect(w.find('[data-testid="cal-start-refusal"]').exists()).toBe(false);
+    expect((w.findAll('.ses__top .actions button').find((b) => b.text() === t('calibration.start'))!.element as HTMLButtonElement).disabled).toBe(true);
+    const left = vi.spyOn(device, 'retryLeftCalibration').mockResolvedValue(false);
+    await retryBtn().trigger('click');
+    await flushPromises();
+    expect(left).toHaveBeenCalledTimes(1);
+    expect(retrySpy).toHaveBeenCalledTimes(1);
     device.staleCalibration = false;
     await nextTick();
     expect(retryBtn().exists()).toBe(true);

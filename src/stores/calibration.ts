@@ -33,6 +33,8 @@ const FRAME_MS = 66; // ~15 Hz
 const TYPES: AxisDataType[] = ['adc', 'route', 'calibration'];
 /** CAL-ALL S4: retry a timed-out poll read up to 3 tries in a row on generic connections. */
 const GENERIC_POLL_RETRIES = 3;
+/** Failed checks that make a keyboard view only: not generic, protocol, denylist, layout (DESIGN MKB §14.3.1). */
+const VIEW_ONLY_CHECKS: ReadonlySet<string> = new Set(['E1', 'E2', 'E3', 'E4']);
 const CANCELLED = Symbol('calibration-cancelled');
 
 const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
@@ -167,16 +169,23 @@ export const useCalibrationStore = defineStore('calibration', () => {
    * Never instantiates the MKB-W store on AE64.
    */
   function computeStartRefusal(allowInFlightSync = false): string | null {
+    // The keyboard may still be calibrating: "Try again" comes first (G7).
+    if (device.staleCalibration) return tr('calibration.leftStopFailed');
     if (device.support !== 'generic') {
       return device.boardAllowed ? null : tr('calibration.readOnly');
     }
     void device.statsTick;
     void device.addressFailureTick;
     void device.exclusiveActive;
-    if (device.staleCalibration || stopFailed.value || device.calibrationLocked()) {
-      return tr('device.calibrating');
-    }
+    if (stopFailed.value || device.calibrationLocked()) return tr('calibration.leftStopFailed');
     const mkbw = useMkbwStore();
+    // "View only" is a fact about the keyboard (E1–E4); everything else has a reason of its own (G8).
+    const why = (): string => {
+      if (mkbw.globalChecks.some((c) => !c.ok && VIEW_ONLY_CHECKS.has(c.id))) return tr('calibration.readOnly');
+      const reason = mkbw.refusalReason('perf');
+      // Its last resort talks about a value that was not saved; here nothing was typed, something is still running.
+      return reason === tr('mkbw.refusal.blocked') ? tr('device.busy') : reason;
+    };
     if (
       mkbw.restoreRunning
       || mkbw.switchOpRunning
@@ -186,16 +195,14 @@ export const useCalibrationStore = defineStore('calibration', () => {
       || mkbw.boardStop !== null
       || mkbw.sessionStop !== null
     ) {
-      return mkbw.refusalReason('perf');
+      return why();
     }
-    if (!mkbw.canWriteKind('perf')) {
-      return tr('calibration.readOnly');
-    }
+    if (!mkbw.canWriteKind('perf')) return why();
     const syncState = useSyncStore().state;
     if (!allowInFlightSync || syncState !== 'writing') {
       const t = device.transport;
       if (!(t instanceof BaseTransport) || t.genericCalibrationStartRefusal() !== null) {
-        return tr('calibration.readOnly');
+        return why();
       }
     }
     return null;
@@ -437,7 +444,7 @@ export const useCalibrationStore = defineStore('calibration', () => {
       await device.withTransport(async (t) => {
         if (t !== t0) throw new Error(tr('error.notConnected'));
         if (isGeneric && (!(t instanceof BaseTransport) || t.genericCalibrationStartRefusal() !== null)) {
-          throw new MkbwSentenceError(computeStartRefusal(false) ?? tr('calibration.readOnly'));
+          throw new MkbwSentenceError(computeStartRefusal(false) ?? tr('device.busy'));
         }
         // W-12: noted before it is sent (a reload may come before its reply); cleared when a stop is answered.
         writeCalibrationFlag(flagKey);

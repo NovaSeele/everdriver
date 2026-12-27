@@ -196,7 +196,7 @@ describe('CAL-ALL §6.7: W-12 left-over calibration on generic connect', () => {
     expect(device.staleCalibration).toBe(true);
     expect(device.calibrationLocked()).toBe(true);
     expect(readCalibrationFlag()?.serial).toBe(key);
-    expect(cal.startRefusal).toBe(tr('device.calibrating'));
+    expect(cal.startRefusal).toBe(tr('calibration.leftStopFailed'));
     const failedToast = toasts().find((t) => t.text === tr('calibration.leftStopFailed'));
     expect(failedToast?.action?.label).toBe(tr('calibration.leftRetry'));
 
@@ -269,6 +269,28 @@ describe('CAL-ALL G4: checkGenericLiveness tries 02 06 01 once before closing wh
     const stops = mock.frameLog.filter((f) => f.req[0] === 0x02 && f.req[1] === 0x06 && f.req[2] === 0x01);
     expect(stops.length).toBe(1);
     expect(readCalibrationFlag()?.serial).toBe(flagBefore);
+  });
+
+  it.each([true, false])('after that close the next connect sends the stop only when it is still owed (stop answered: %s)', async (answered) => {
+    const { device, mock, cal } = await connectGeneric('g60');
+    await cal.start();
+    const isStop = (req: readonly number[]) => req[0] === 0x02 && req[1] === 0x06 && req[2] === 0x01;
+    activeMut = (req, res) => {
+      if ((req[0] === 0x04 && req[1] === 0x03) || (req[0] === 0x01 && req[1] === 0x02) || (!answered && isStop(req))) return null;
+      return res;
+    };
+    await until(() => !device.connected);
+    await new Promise((r) => setTimeout(r, 30)); // anything still unwinding
+    expect([cal.phase, cal.stopFailed]).toEqual(['idle', false]);
+    expect(readCalibrationFlag() === null).toBe(answered);
+
+    activeMut = null;
+    const next = mock.reconnect({ latencyMs: 0 });
+    const s2 = await adopt(next);
+    await waitForAutoWrites(s2.mkbw);
+    expect(next.frameLog.filter((f) => isStop(f.req)).length).toBe(answered ? 0 : 1);
+    expect(readCalibrationFlag()).toBeNull();
+    expect(s2.cal.startRefusal).toBeNull();
   });
 
   it('when 01 02 reports a different board (identity drift): NEVER sends 02 06 01, keeps flag, closes', async () => {
