@@ -107,6 +107,18 @@ export interface GenericMockQuirks {
   sharedTable?: boolean;
   /** Every `04 02` is echoed and nothing at all is stored. */
   echoOnly?: boolean;
+  /** Drop calibration start reply (after applying) or the first stop frame (without applying). */
+  calTimeout?: 'start' | 'stop';
+  /** `04 03 02` (calibration status matrix) never answers. */
+  calSilent?: boolean;
+  /** `02 06 00` clears every key's `calibrate` flag to 0. */
+  calResets?: boolean;
+  /** `04 03 02` never reports status 2 during calibration. */
+  calNeverNew?: boolean;
+  /** `04 03 02` reports odd statuses (3, 255, 0x0102) on individual keys. */
+  calOdd?: boolean;
+  /** Active profile changes during a calibration session. */
+  calMovesProfile?: boolean;
 }
 
 /**
@@ -241,6 +253,14 @@ export function devQuirksFromSearch(search?: string): GenericMockQuirks | undefi
       case 'forgets': quirks.forgets = arg !== 'false'; break;
       case 'sharedTable': quirks.sharedTable = arg !== 'false'; break;
       case 'echoOnly': quirks.echoOnly = arg !== 'false'; break;
+      case 'calTimeout':
+        if (arg === 'start' || arg === 'stop') quirks.calTimeout = arg;
+        break;
+      case 'calSilent': quirks.calSilent = arg !== 'false'; break;
+      case 'calResets': quirks.calResets = arg !== 'false'; break;
+      case 'calNeverNew': quirks.calNeverNew = arg !== 'false'; break;
+      case 'calOdd': quirks.calOdd = arg !== 'false'; break;
+      case 'calMovesProfile': quirks.calMovesProfile = arg !== 'false'; break;
     }
   }
   return quirks;
@@ -695,6 +715,9 @@ interface MockBackingStorage {
   features0103: number[];
   ram: MockDeviceState;
   flash: MockDeviceState;
+  calibrating: boolean;
+  newlyCalibrated: Set<string>;
+  calResetPending: boolean;
 }
 
 function makeMacKeymap(win: number[][][]): number[][][] {
@@ -974,6 +997,9 @@ function buildInitialStorage(spec: GenericMockSpec, quirks: GenericMockQuirks, k
     features0103,
     ram,
     flash: cloneState(ram),
+    calibrating: false,
+    newlyCalibrated: new Set(),
+    calResetPending: false,
   };
 }
 
@@ -1029,7 +1055,10 @@ export class GenericMockTransport extends BaseTransport {
   private replyPortIn: MessagePort | null = null;
   private readonly replyQueue: (() => void)[] = [];
   private readonly keysByPos = new Map<string, MockKeyDef>();
+  private readonly keysById: MockKeyDef[];
+  private readonly oddCalStatus = new Map<string, number>();
   private readonly liveTravel = new Map<string, { travelUm: number; pressed: boolean }>();
+  private travelTicker: ((now: number) => void) | null = null;
   private replyOverride?: (req: readonly number[]) => number[] | null | undefined;
   private open = true;
   private frameCount = 0;
@@ -1039,6 +1068,7 @@ export class GenericMockTransport extends BaseTransport {
   private hasWritten = false;
   private pendingWriteBackDiff = false;
   private perfCommitCount = 0;
+  private calStopDropped = false;
   private readonly dirtyTripleBeforeCommit = new Map<string, { axisRangeMax: number; axisCoefficient: number }>();
   private readonly staleReadsMap = new Map<string, { reply: Uint8Array; remaining: number }>();
 
@@ -1063,6 +1093,14 @@ export class GenericMockTransport extends BaseTransport {
       collections: [CONFIG_COLLECTION, ...(spec.extraCollections ?? [])],
     };
     for (const k of spec.keys) this.keysByPos.set(posKey(k.row, k.col), k);
+    const sorted = spec.keys
+      .filter((k) => k.row >= 0 && k.row <= 5 && k.col >= 0 && k.col < LED_MATRIX_COLS && k.ratio !== 0)
+      .sort((a, b) => (a.row - b.row) || (a.col - b.col));
+    this.keysById = sorted;
+    const oddValues = [3, 255, 0x0102] as const;
+    for (let i = 0; i < oddValues.length && i < sorted.length; i++) {
+      this.oddCalStatus.set(posKey(sorted[i].row, sorted[i].col), oddValues[i]);
+    }
     this.storage = sharedStorage ?? buildInitialStorage(spec, this.quirks, Boolean(opts.keymapBanks));
   }
 
@@ -1117,6 +1155,9 @@ export class GenericMockTransport extends BaseTransport {
       this.storage.flash = cloneState(this.storage.ram);
     }
     this.storage.ram = cloneState(this.storage.flash);
+    this.storage.calibrating = false;
+    this.storage.newlyCalibrated.clear();
+    this.storage.calResetPending = false;
     this.dirtyTripleBeforeCommit.clear();
     if (this.open) {
       this.open = false;
@@ -1197,13 +1238,84 @@ export class GenericMockTransport extends BaseTransport {
     setTarget(posKey(spreads.row, spreads.col));
   }
 
+  private keyRangeUm(pk: string, key: MockKeyDef): number {
+    return this.axisTable(this.storage.ram).get(pk)?.axisRangeMax
+      ?? key.rangeMax
+      ?? this.spec.defaultRangeMaxUm
+      ?? 3310;
+  }
+
+  private calibrationStatusFor(pk: string, key: MockKeyDef, route: number): number {
+    if (this.quirks.calOdd) {
+      const odd = this.oddCalStatus.get(pk);
+      if (odd !== undefined) return odd;
+    }
+    const rangeUm = this.keyRangeUm(pk, key);
+    if (this.storage.calibrating && !this.quirks.calNeverNew && rangeUm > 0 && route * 10 >= rangeUm * 9) {
+      this.storage.newlyCalibrated.add(pk);
+      return 2;
+    }
+    const ax = this.axisTable(this.storage.ram).get(pk);
+    return ax?.calibrate === 0 ? 0 : 1;
+  }
+
+  private finishCalibration(): void {
+    const ram = this.storage.ram;
+    const flash = this.storage.flash;
+    const setCal = (state: MockDeviceState, pk: string, val: number) => {
+      const shared = state.axis.get(pk);
+      if (shared) shared.calibrate = val;
+      for (const p of state.profiles) {
+        const pax = p.axis.get(pk);
+        if (pax) pax.calibrate = val;
+      }
+    };
+    if (this.storage.calResetPending) {
+      for (const pk of ram.axis.keys()) {
+        const val = this.storage.newlyCalibrated.has(pk) ? 1 : 0;
+        setCal(ram, pk, val);
+        setCal(flash, pk, val);
+      }
+      this.storage.calResetPending = false;
+    } else {
+      for (const pk of this.storage.newlyCalibrated) {
+        setCal(ram, pk, 1);
+        setCal(flash, pk, 1);
+      }
+    }
+    this.storage.newlyCalibrated.clear();
+    this.storage.calibrating = false;
+  }
+
+  /** Demo helper: a function run before every axis-data read, so simulated travel is current at read time. */
+  setTravelTicker(fn: ((now: number) => void) | null): void {
+    this.travelTicker = fn;
+  }
+
+  /** Demo helper: set a key's travel (mm) by `PhysicalKey.id` (sorted row-then-col index of this layout). */
+  simulatePress(keyId: number, travelMm: number): void {
+    const key = this.keysById[keyId];
+    if (!key) return;
+    this.simulatePressPos(key.row, key.col, travelMm);
+  }
+
   /** Test helper: simulate a key press on any `(row, col)` of this generic layout (including row 0 on `g75`). */
   simulatePressPos(row: number, col: number, travelMm: number): void {
-    const key = this.keysByPos.get(posKey(row, col));
+    const pk = posKey(row, col);
+    const key = this.keysByPos.get(pk);
     if (!key) return;
-    const rangeUm = this.axisTable(this.storage.ram).get(posKey(row, col))?.axisRangeMax ?? key.rangeMax ?? this.spec.defaultRangeMaxUm ?? 3310;
+    const rangeUm = this.keyRangeUm(pk, key);
     const travelUm = Math.min(Math.max(Math.round(mmToUm(travelMm)), 0), rangeUm);
-    this.liveTravel.set(posKey(row, col), { travelUm, pressed: travelUm >= 1000 });
+    this.liveTravel.set(pk, { travelUm, pressed: travelUm >= 1000 });
+    if (
+      this.storage.calibrating
+      && !this.quirks.calNeverNew
+      && !(this.quirks.calOdd && this.oddCalStatus.has(pk))
+      && rangeUm > 0
+      && travelUm * 10 >= rangeUm * 9
+    ) {
+      this.storage.newlyCalibrated.add(pk);
+    }
   }
 
   protected exchange(frame: Uint8Array, timeoutMs = 1500): Promise<Bytes> {
@@ -1471,6 +1583,34 @@ export class GenericMockTransport extends BaseTransport {
         if (a === 0x02) ram.pollingRate = b;
         return set(req);
       }
+      if (op === 0x06) {
+        if (a === 0x00) {
+          this.storage.calibrating = true;
+          this.storage.newlyCalibrated.clear();
+          this.storage.calResetPending = Boolean(q.calResets);
+          if (q.calResets) {
+            for (const ax of ram.axis.values()) ax.calibrate = 0;
+            for (const p of ram.profiles) {
+              for (const ax of p.axis.values()) ax.calibrate = 0;
+            }
+          }
+          if (q.calMovesProfile) {
+            const n = Math.max(1, this.storage.profileCount);
+            ram.activeProfile = (ram.activeProfile + 1) % n;
+          }
+          if (q.calTimeout === 'start') return null;
+          return set(req);
+        }
+        if (a === 0x01) {
+          if (q.calTimeout === 'stop' && !this.calStopDropped) {
+            this.calStopDropped = true;
+            return null;
+          }
+          this.finishCalibration();
+          return set(req);
+        }
+        return set(req);
+      }
       if (op === 0x07 && a === 0x00) {
         const sl = q.switchList;
         if (sl === 'silent') return null;
@@ -1651,15 +1791,18 @@ export class GenericMockTransport extends BaseTransport {
         return set(req);
       }
       if (op === 0x03) {
+        if (a === 2 && q.calSilent) return null;
+        this.travelTicker?.(performance.now());
         const vals: number[] = [];
         for (let col = 0; col < LED_MATRIX_COLS; col++) {
-          const k = this.keysByPos.get(posKey(b, col));
+          const pk = posKey(b, col);
+          const k = this.keysByPos.get(pk);
           if (!k) { vals.push(0); continue; }
-          const st = this.liveTravel.get(posKey(b, col));
+          const st = this.liveTravel.get(pk);
           const route = st?.travelUm ?? 0;
           if (a === 0) vals.push(2600 + Math.round(route * 0.45));
           else if (a === 1) vals.push(route);
-          else if (a === 2) vals.push(1);
+          else if (a === 2) vals.push(this.calibrationStatusFor(pk, k, route));
           else if (a === 3) vals.push(st?.pressed ? 1 : 0);
           else vals.push(0);
         }

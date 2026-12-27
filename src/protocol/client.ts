@@ -357,10 +357,36 @@ export abstract class BaseTransport implements Ae64Transport {
 
   /** Per-job pre-send guard set by the generic batch runner (DESIGN v6.16 §14.6 S2F-2). */
   #beforeGenericSend: ((payload: readonly number[]) => void) | null = null;
+  /** One-shot tag set only by startCalibration/stopCalibration on non-AE64 connections and consumed synchronously by request(). */
+  #calOp: 'start' | 'stop' | null = null;
 
   /** Registers or clears a pre-send guard checked inside `request()` for generic writes before any frame leaves the transport. */
   setGenericBeforeSend(hook: ((payload: readonly number[]) => void) | null): void {
     this.#beforeGenericSend = hook;
+  }
+
+  /** Reason generic calibration start (`02 06 00`) is refused right now, or null when all P1 preconditions hold. */
+  genericCalibrationStartRefusal(): string | null {
+    if (this.support !== 'generic') return 'calibration start requires a generic connection';
+    if (!this.connected) return t('error.notConnected');
+    if (this.#identityChanged) return this.#identityChanged.message;
+    if (this.#runModeSeen !== null || this.#leftApp) {
+      return `the keyboard is not running its app (run mode ${this.#runModeSeen ?? 'restarting'})`;
+    }
+    const denied = denylistMatch(
+      WRITE_DENYLIST,
+      { boardIdHex: this.#classifiedBoardIdHex, protocol: this.#classifiedProtocol },
+      import.meta.env.MODE,
+    );
+    if (denied) return `generic writes denied (${denied.reason}, since ${denied.since})`;
+    if (this.#genericStopped !== null) return `generic writes stopped (${this.#genericStopped})`;
+    const grant = this.#grant;
+    if (!grant) return 'no active generic write grant';
+    if (grant.mode !== 'edit') return 'calibration start requires an edit grant';
+    if (grant.pending.size > 0) return `calibration start refused while ${grant.pending.size} write(s) await read-back`;
+    if (this.#beforeGenericSend !== null) return 'calibration start refused while a generic write job is running';
+    if (this.calibrationLock) return 'calibration lock is already on';
+    return null;
   }
 
   private assertCanGrantGeneric(): void {
@@ -660,6 +686,8 @@ export abstract class BaseTransport implements Ae64Transport {
 
   /** Serialised request: one in flight at a time, replies matched on bytes 0–1. */
   protected request(payload: number[], timeoutMs = REQUEST_TIMEOUT_MS): Promise<Bytes> {
+    const calOp = this.#calOp;
+    this.#calOp = null;
     const run = async (): Promise<Bytes> => {
       if (!this.connected) {
         this.disarmSwitchTarget();
@@ -671,19 +699,40 @@ export abstract class BaseTransport implements Ae64Transport {
       if ((this.#runModeSeen !== null || this.#leftApp) && !(payload[0] === FAMILY.DEVICE && payload[1] === 0x02)) {
         throw new UnsafeCommandError(payload, `the keyboard is not running its app (run mode ${this.#runModeSeen ?? 'restarting'}): only 01 02 is sent`);
       }
-      if (payload[0] === gp.GP_FAMILY) {
-        if (this.support !== 'ae64') throw new UnsafeCommandError(payload, 'family 10 only on an AE64 connection');
-        const why = checkGamepadFrame(payload, { boardIdHex: this.boardIdHex, caps: this.gamepad?.caps ?? null, staging: this.gamepadStaging });
-        if (why) throw new UnsafeCommandError(payload, why);
+      const isGenericCal = calOp !== null && !isAe64(this.identity);
+      if (isGenericCal) {
+        if (calOp === 'start') {
+          if (payload.length !== 3 || payload[0] !== FAMILY.GLOBAL || payload[1] !== 0x06 || payload[2] !== 0x00) {
+            throw new UnsafeCommandError(payload, 'generic calibration start must be exactly 02 06 00');
+          }
+          const why = this.genericCalibrationStartRefusal();
+          if (why) throw new UnsafeCommandError(payload, why);
+        } else {
+          if (payload.length !== 3 || payload[0] !== FAMILY.GLOBAL || payload[1] !== 0x06 || payload[2] !== 0x01) {
+            throw new UnsafeCommandError(payload, 'generic calibration stop must be exactly 02 06 01');
+          }
+          if (this.support !== 'generic') {
+            throw new UnsafeCommandError(payload, 'calibration stop requires a generic connection');
+          }
+          if (!this.calibrationLock) {
+            throw new UnsafeCommandError(payload, 'calibration stop refused while calibration lock is off');
+          }
+        }
+      } else {
+        if (payload[0] === gp.GP_FAMILY) {
+          if (this.support !== 'ae64') throw new UnsafeCommandError(payload, 'family 10 only on an AE64 connection');
+          const why = checkGamepadFrame(payload, { boardIdHex: this.boardIdHex, caps: this.gamepad?.caps ?? null, staging: this.gamepadStaging });
+          if (why) throw new UnsafeCommandError(payload, why);
+        }
+        if (!this.boardAllowed && isWriteCommand(payload) && !this.canSendGenericWrite(payload)) {
+          throw new WriteNotAllowedError();
+        }
+        if (this.calibrationLock && isWriteCommand(payload) && !isCalibrationControl(payload)) {
+          throw new UnsafeCommandError(payload, 'the keyboard is calibrating; only "stop calibration" may be sent');
+        }
       }
-      if (!this.boardAllowed && isWriteCommand(payload) && !this.canSendGenericWrite(payload)) {
-        throw new WriteNotAllowedError();
-      }
-      if (this.calibrationLock && isWriteCommand(payload) && !isCalibrationControl(payload)) {
-        throw new UnsafeCommandError(payload, 'the keyboard is calibrating; only "stop calibration" may be sent');
-      }
-      const frame = frameOf(payload, this.frameOptions());
-      if (this.support === 'generic' && isWriteCommand(payload)) {
+      const frame = frameOf(payload, isGenericCal ? { rows: 'generic' } : this.frameOptions());
+      if (!isGenericCal && this.support === 'generic' && isWriteCommand(payload)) {
         if (this.#beforeGenericSend) {
           this.#beforeGenericSend(payload);
         } else if (kindOf(payload) !== 'commit') {
@@ -697,7 +746,7 @@ export abstract class BaseTransport implements Ae64Transport {
         this.disarmSwitchTarget();
       }
       const grant = this.support === 'generic' ? this.#grant : null;
-      if (grant && isWriteCommand(payload)) {
+      if (!isGenericCal && grant && isWriteCommand(payload)) {
         const k = kindOf(payload);
         if (grant.phaseFrames && k !== null && k !== 'commit') {
           const idx = this.findUnusedPhaseFrame(grant, payload);
@@ -732,6 +781,12 @@ export abstract class BaseTransport implements Ae64Transport {
           }
         }
       }
+      if (isGenericCal && calOp === 'start') {
+        // Lock and drop 04 01 facts right before sending: a lost reply may still have entered calibration (P5).
+        this.calibrationLock = true;
+        this.#facts.perf.clear();
+        this.disarmSwitchTarget();
+      }
       this.log('out', frame);
       const t0 = performance.now();
       let reply: Bytes;
@@ -748,6 +803,12 @@ export abstract class BaseTransport implements Ae64Transport {
       s.lastLatencyMs = ms;
       s.avgLatencyMs = s.requests === 1 ? ms : s.avgLatencyMs * 0.95 + ms * 0.05;
       this.log('in', reply);
+      if (isGenericCal && calOp === 'stop') {
+        // Answered stop clears lock and drops 04 01 facts so later writes require a fresh 04 01 read (P5).
+        this.calibrationLock = false;
+        this.#facts.perf.clear();
+        this.disarmSwitchTarget();
+      }
       if (this.support === 'generic' && payload[0] === FAMILY.PERFORMANCE && payload[1] === 0x01) {
         const curGrant = this.#grant;
         const at = curGrant?.armedSwitch?.target;
@@ -940,7 +1001,21 @@ export abstract class BaseTransport implements Ae64Transport {
     await this.write([FAMILY.GLOBAL, 0x05, 0x02, value]);
   }
 
+  #genericCalibration(op: 'start' | 'stop'): Promise<Bytes> {
+    const payload = [FAMILY.GLOBAL, 0x06, op === 'start' ? 0x00 : 0x01];
+    this.#calOp = op;
+    try {
+      return this.request(payload);
+    } finally {
+      this.#calOp = null;
+    }
+  }
+
   async startCalibration(): Promise<void> {
+    if (!isAe64(this.identity)) {
+      await this.#genericCalibration('start');
+      return;
+    }
     // Locked before sending: if the reply is lost the keyboard may still have entered calibration.
     this.calibrationLock = true;
     await this.write([FAMILY.GLOBAL, 0x06, 0x00]);
@@ -948,6 +1023,10 @@ export abstract class BaseTransport implements Ae64Transport {
 
   /** Stays locked if this fails: the keyboard may still be calibrating (reconnecting clears it). */
   async stopCalibration(): Promise<void> {
+    if (!isAe64(this.identity)) {
+      await this.#genericCalibration('stop');
+      return;
+    }
     await this.write([FAMILY.GLOBAL, 0x06, 0x01]);
     this.calibrationLock = false;
   }

@@ -749,8 +749,8 @@ describe('RG5 never-list refused with active grant (MW5-1..MW5-4)', () => {
     await expect(mock.setPollingRate(1)).rejects.toThrow();
     await expect(mock.setSystemMode(1)).rejects.toThrow();
     await expect(mock.setShakeOptimization(false)).rejects.toThrow();
-    await expect(mock.startCalibration()).rejects.toThrow();
-    await expect(mock.stopCalibration()).rejects.toThrow();
+    // CAL-ALL: 02 06 00/01 pass only through startCalibration/stopCalibration under P1/P2 (stop stays refused while lock is off).
+    await expect(mock.stopCalibration()).rejects.toThrow(UnsafeCommandError);
     await expect(mock.setMacroMeta({ id: 0, valid: true, actionCount: 0, repeatCount: 1, mode: 0 })).rejects.toThrow();
     await expect(mock.writeMacroActions(0, [{ down: true, delay: 10, keycode: 4 }])).rejects.toThrow();
     for (const g of [SAVE_GROUP.ALL, SAVE_GROUP.CALIBRATION, SAVE_GROUP.MACRO, SAVE_GROUP.AXIS]) {
@@ -813,6 +813,13 @@ describe('RG5 never-list refused with active grant (MW5-1..MW5-4)', () => {
     // Family 01 via raw() still works
     await mock.raw([0x01, 0x01]);
     expect(mock.frameLog.length).toBe(before + 1);
+
+    // CAL-ALL: startCalibration passes under an edit grant and stopCalibration passes while locked; commit(1) stays refused.
+    await mock.startCalibration();
+    expect(mock.calibrationLocked).toBe(true);
+    await mock.stopCalibration();
+    expect(mock.calibrationLocked).toBe(false);
+    await expect(mock.commit(SAVE_GROUP.CALIBRATION)).rejects.toThrow();
 
     // Family 08 session still refused on gspoof even with grant
     const spoof = createGenericMock('gspoof', { latencyMs: 0 });
