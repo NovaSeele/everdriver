@@ -421,6 +421,12 @@ export const useDeviceStore = defineStore('device', () => {
     return cal.phase !== 'idle' || cal.stopFailed || calibrationLocked() || staleCalibration.value;
   }
 
+  /** Why nothing may be written while `calibrationBusy()`: finish the session, or, with none left, the short text (the full one
+   *  would replace the toast that carries "Try again": same text, same toast). */
+  function calibratingText(): string {
+    return tr(useCalibrationStore().stopOwed ? 'calibration.leftStopFailedShort' : 'device.calibrating');
+  }
+
   /** CAL-ALL G1: forget generic `04 01` caches outside Lock 2 without instantiating stores on AE64. */
   function forgetGenericPerfCaches(): void {
     if (support.value !== 'generic') return;
@@ -1091,7 +1097,7 @@ export const useDeviceStore = defineStore('device', () => {
     // The firmware page owns the connections while it runs (DESIGN FW §3.4): the sidebar buttons are off, this is the backstop.
     if (opts.user && useFirmwareStore().active) return;
     if (opts.user && calibrationBusy()) {
-      useToast().show(tr('device.calibrating'), 'warn');
+      useToast().show(calibratingText(), 'warn');
       return;
     }
     if (opts.user && !opts.asked && leaveTakenOver(() => void disconnect({ ...opts, asked: true }))) return;
@@ -1106,7 +1112,7 @@ export const useDeviceStore = defineStore('device', () => {
   async function readyToLeave(): Promise<boolean> {
     if (useFirmwareStore().active) return false;
     if (calibrationBusy()) {
-      useToast().show(tr('device.calibrating'), 'warn');
+      useToast().show(calibratingText(), 'warn');
       return false;
     }
     const sync = useSyncStore();
@@ -1189,7 +1195,7 @@ export const useDeviceStore = defineStore('device', () => {
   async function switchProfile(i: number): Promise<void> {
     if (i === activeProfile.value) return;
     if (useFirmwareStore().active) throw new Error(tr('fw.pill'));
-    if (calibrationBusy()) throw new Error(tr('device.calibrating'));
+    if (calibrationBusy()) throw new Error(calibratingText());
     if (support.value !== 'generic') {
       // AE64 path (DESIGN §14.6 v6.30–v6.33: V-C2A-1, V32-R4, V33-1):
       const mine = session;
@@ -1651,7 +1657,7 @@ export const useDeviceStore = defineStore('device', () => {
     transport, status, error, info, version, features, support, rows, refusal, unknown, switchList, switchKind, boardAllowed, demo, otherTab, retryOtherTab, staleCalibration, retryLeftCalibration, demoSeed, keys, profileCount, activeProfile,
     keyboardMode, modeReads,
     profileNames, rtPrecision, layer0, layer0Unread, setLayer0, noteLayer0Key, latencyMs, connection, packetSeq, statsTick, addressFailureTick, exclusiveActive, connected, hidAvailable, model, modelName, displayName, packetEntries, activeProfileName,
-    legend, canWrite, withTransport, calibrationLocked, calibrationBusy, forgetGenericPerfCaches, watchPackets, onProfileChanged, readLayer0, refreshLayer0, connect, connectDemo, connectGenericMock,
+    legend, canWrite, withTransport, calibrationLocked, calibrationBusy, calibratingText, forgetGenericPerfCaches, watchPackets, onProfileChanged, readLayer0, refreshLayer0, connect, connectDemo, connectGenericMock,
     tryAutoReconnect, disconnect, changeKeyboard, leaveForMaker, switchDemoModel, switchProfile, renameProfile, holdExclusive, adoptFromFirmware,
     profileChangedOnKeyboard, followRestoredProfile, refreshAfterBoardRun, checkKeyboardProfile,
     forgetKeyboardMode, noteKeyboardMode, noteModeReadMiss, followKeyboardMode,

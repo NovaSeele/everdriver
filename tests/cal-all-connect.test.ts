@@ -200,7 +200,7 @@ describe('CAL-ALL §6.7: W-12 left-over calibration on generic connect', () => {
     const failedToast = toasts().find((t) => t.text === tr('calibration.leftStopFailed'));
     expect(failedToast?.action?.label).toBe(tr('calibration.leftRetry'));
 
-    // Load perf while calibrating (read is allowed), then attempt an edit: refused with device.calibrating, NO session stop.
+    // Load perf while calibrating (read is allowed), then attempt an edit: refused, NO session stop, and the toast with "Try again" stays.
     await perf.load(true);
     const k0 = device.keys[0];
     const from = mock.frameLog.length;
@@ -208,7 +208,8 @@ describe('CAL-ALL §6.7: W-12 left-over calibration on generic connect', () => {
     await sync.flush();
     expect(mock.frameLog.slice(from).some((f) => f.req[0] === 0x04 && f.req[1] === 0x02)).toBe(false);
     expect(mkbw.sessionStop).toBeNull();
-    expect(toasts().some((t) => t.text === tr('device.calibrating'))).toBe(true);
+    expect(toasts().some((t) => t.text === tr('calibration.leftStopFailedShort'))).toBe(true);
+    expect(toasts().find((t) => t.text === tr('calibration.leftStopFailed'))?.action?.label).toBe(tr('calibration.leftRetry'));
 
     // Click "Try again" (retryLeftCalibration): stops calibration AND runs G2 tail (02 03 01 + perf.load(true)).
     expect(await device.retryLeftCalibration()).toBe(true);

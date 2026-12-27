@@ -90,7 +90,8 @@ onBeforeRouteUpdate((to) => {
   // While a calibration session runs, only the Calibration tab can be open: Back and links to another tab stay put, with
   // a toast saying why (DESIGN L §11.2). The draft guard below refuses without one: its own Dialog asks.
   if (calBusy.value && tabOf(to) !== 'calibration') {
-    toast.show(t(cal.stopOwed ? 'calibration.leftStopFailed' : cal.phase === 'finishing' ? 'ptab.lockedFinishing' : 'ptab.locked'), 'warn');
+    if (cal.stopOwed) cal.showStopOwed();
+    else toast.show(t(cal.phase === 'finishing' ? 'ptab.lockedFinishing' : 'ptab.locked'), 'warn');
     return false;
   }
   return draftGuard(to);

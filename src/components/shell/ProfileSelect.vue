@@ -31,7 +31,7 @@ const sync = useSyncStore();
 const jobBusy = computed(() => (device.exclusiveActive && sync.state !== 'writing') || boardOpsBusy.value);
 /** Other profiles look off (as while calibrating); a click still reaches switchProfile, whose refusal says why. */
 const locked = computed(() => calibrating.value || jobBusy.value);
-const lockedTip = computed(() => (calibrating.value ? t('device.calibrating') : boardOpsBusy.value ? t('bk.busy') : t('device.busy')));
+const lockedTip = computed(() => (calibrating.value ? device.calibratingText() : boardOpsBusy.value ? t('bk.busy') : t('device.busy')));
 const isGeneric = computed(() => device.support === 'generic');
 const showMkbw = computed(() => isMkbwUiShown(device));
 const mkbw = computed(() => (showMkbw.value ? useMkbwStore() : null));
@@ -361,7 +361,7 @@ async function finishRename(save: boolean) {
             type="button"
             class="ps__edit"
             :aria-label="`${t('device.rename')} ${name}`"
-            :title="calibrating ? t('device.calibrating') : t('device.rename')"
+            :title="calibrating ? device.calibratingText() : t('device.rename')"
             :disabled="calibrating"
             @click.stop="startRename(i)"
           >

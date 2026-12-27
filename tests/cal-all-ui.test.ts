@@ -354,6 +354,7 @@ describe('stopFailed retry button, tailError warning, and U5 odd statuses', () =
     cal.frame = { adc: Array(device.keys.length).fill(2600), route: Array(device.keys.length).fill(0), status: Array(device.keys.length).fill(1) };
     cal.loaded = true;
     cal.error = 'timeout';
+    device.transport!.lockCalibration(); // the keyboard may still be calibrating
     cal.stopFailed = true;
 
     const router = makeRouter();
@@ -368,7 +369,7 @@ describe('stopFailed retry button, tailError warning, and U5 odd statuses', () =
     expect(w.find('.ses__notes .alert').text()).toContain(t('calibration.stopFailed'));
 
     // Failure keeps the error message and button
-    const retrySpy = vi.spyOn(cal, 'retryStop').mockResolvedValueOnce(false);
+    const retrySpy = vi.spyOn(device.transport!, 'stopCalibration').mockRejectedValueOnce(new Error('timeout'));
     await retryBtn().trigger('click');
     await flushPromises();
     expect(retrySpy).toHaveBeenCalledTimes(1);
@@ -393,12 +394,10 @@ describe('stopFailed retry button, tailError warning, and U5 odd statuses', () =
     expect(retryBtn().exists()).toBe(true);
 
     // Success clears stopFailed and shows calibration.leftStoppedRetry toast
-    retrySpy.mockImplementationOnce(async () => {
-      cal.stopFailed = false;
-      return true;
-    });
     await retryBtn().trigger('click');
-    await flushPromises();
+    await vi.waitFor(() => expect(useToast().items.value).not.toHaveLength(0));
+    expect(retrySpy).toHaveBeenCalledTimes(2);
+    expect(cal.stopFailed).toBe(false);
     expect(useToast().items.value.map((x) => x.text)).toContain(t('calibration.leftStoppedRetry'));
     expect(retryBtn().exists()).toBe(false);
   });

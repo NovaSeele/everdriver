@@ -390,10 +390,8 @@ export const useCalibrationStore = defineStore('calibration', () => {
   /** The desktop shell refused a window close while calibrating: say why (the firmware page asks for its own session). */
   function onCloseBlocked(): void {
     if (holdsWindow.value && !useFirmwareStore().active) {
-      const text = stopOwed.value || phase.value === 'idle'
-        ? tr('calibration.leftStopFailed')
-        : tr('calibration.closeBlocked', { finish: tr('calibration.finish'), cancel: tr('calibration.cancel') });
-      useToast().show(text, 'warn');
+      if (phase.value === 'idle') showStopOwed();
+      else useToast().show(tr('calibration.closeBlocked', { finish: tr('calibration.finish'), cancel: tr('calibration.cancel') }), 'warn');
     }
   }
 
@@ -698,6 +696,22 @@ export const useCalibrationStore = defineStore('calibration', () => {
     }
   }
 
+  /** "Try again" wherever it is pressed: the stop left over from connect, or the one a session lost. Shows the success text. */
+  async function retryOwedStop(): Promise<boolean> {
+    if (device.staleCalibration) return device.retryLeftCalibration(); // shows its own message
+    const ok = await retryStop();
+    if (ok) useToast().show(tr('calibration.leftStoppedRetry'), 'success');
+    return ok;
+  }
+
+  /** The keyboard is still calibrating with no session left: say so, always with "Try again" (it may replace a toast that has it). */
+  function showStopOwed(): void {
+    trackStopToast(useToast().show(tr('calibration.leftStopFailed'), 'warn', 20000, {
+      label: tr('calibration.leftRetry'),
+      run: () => { void retryOwedStop().then((ok) => { if (!ok && stopOwed.value) showStopOwed(); }); },
+    }));
+  }
+
   /** Stop calibration and save (AE64: 02 06 01 + commit group 1; generic: 02 06 01 + post-stop read + tail). */
   function finish(): Promise<boolean> {
     return end(true);
@@ -711,6 +725,6 @@ export const useCalibrationStore = defineStore('calibration', () => {
   return {
     phase, frame, error, errorFrom, loaded, stopFailed, stopOwed, holdsWindow, onCloseBlocked, onPageHide, newCount, calibratedCount, uncalibratedCount, refresh, start, finish, cancel,
     peakRoute, lastSaved, hasSession, isNew, rangeUm, trustPeaks, peakTrusted, pressedIds, shallowIds, waitIds, sessionNewCount,
-    startRefusal, total, tailError, retryStop, runStopWithTail, noteStopAnswered, trackStopToast,
+    startRefusal, total, tailError, retryStop, retryOwedStop, showStopOwed, runStopWithTail, noteStopAnswered, trackStopToast,
   };
 });

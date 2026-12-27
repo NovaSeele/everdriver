@@ -817,7 +817,7 @@ export const useLiveStore = defineStore('live', () => {
       return;
     }
     if (device.calibrationBusy()) {
-      const msg = tr('device.calibrating');
+      const msg = device.calibratingText();
       lastError.value = msg;
       useToast().show(msg, 'warn');
       return;

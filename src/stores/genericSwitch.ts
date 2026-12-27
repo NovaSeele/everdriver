@@ -836,7 +836,7 @@ export const useGenericSwitchStore = defineStore('genericSwitch', () => {
         saved: [],
         notSaved: allPlanIds,
         refusal: 'busy',
-        ...(device.calibrationBusy() ? { reason: { reported: true, text: tr('device.calibrating'), source: 'own' as const } } : {}),
+        ...(device.calibrationBusy() ? { reason: { reported: true, text: device.calibratingText(), source: 'own' as const } } : {}),
       };
     }
 
@@ -999,7 +999,7 @@ export const useGenericSwitchStore = defineStore('genericSwitch', () => {
         notSaved: allIds,
         leftOut: [],
         refusal: 'busy',
-        ...(device.calibrationBusy() ? { reason: { reported: true, text: tr('device.calibrating'), source: 'own' as const } } : {}),
+        ...(device.calibrationBusy() ? { reason: { reported: true, text: device.calibratingText(), source: 'own' as const } } : {}),
       };
     }
 

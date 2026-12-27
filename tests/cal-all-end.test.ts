@@ -622,9 +622,19 @@ describe('R4: lost stop focus (R4a), toast dismiss (R4b), stopFailed text (R4c),
     expect(toasts().map((x) => [x.kind, x.text])).toEqual([['warn', t('calibration.closeBlocked', { finish: t('calibration.finish'), cancel: t('calibration.cancel') })]]);
 
     cal.phase = 'idle';
-    expect(await cal.retryStop()).toBe(true);
+    // Everything else that refuses while the stop is owed: the short text, which never replaces the toast with "Try again".
+    clearToasts();
+    cal.onCloseBlocked();
+    expect(device.calibratingText()).toBe(t('calibration.leftStopFailedShort'));
+    useToast().show(device.calibratingText(), 'warn');
+    const withRetry = toasts().find((x) => x.text === owed);
+    expect(withRetry?.action?.label).toBe(t('calibration.leftRetry'));
+    withRetry!.action!.run();
+    await until(() => cal.phase === 'idle' && !device.calibrationLocked());
     expect(cal.stopOwed).toBe(false);
-    expect(device.calibrationLocked()).toBe(false);
+    expect(device.calibratingText()).toBe(t('device.calibrating'));
+    await until(() => toasts().some((x) => x.text === t('calibration.leftStoppedRetry')));
+    expect(toasts().some((x) => x.text === owed)).toBe(false);
   });
 });
 
@@ -906,8 +916,8 @@ describe('R7: live.start() during calibration finishing waits for idle and start
     await flushPromises();
     expect(cal.stopOwed).toBe(true);
     expect(live.running).toBe(false);
-    expect(live.lastError).toBe(t('device.calibrating'));
-    expect(toasts().map((x) => [x.kind, x.text])).toEqual([['warn', t('device.calibrating')]]);
+    expect(live.lastError).toBe(t('calibration.leftStopFailedShort'));
+    expect(toasts().map((x) => [x.kind, x.text])).toEqual([['warn', t('calibration.leftStopFailedShort')]]);
     expect(await cal.retryStop()).toBe(true);
 
     // 2. live.stop() cancels the wish

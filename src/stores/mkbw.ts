@@ -1123,7 +1123,7 @@ export const useMkbwStore = defineStore('mkbw', () => {
   /** Claims the session-scoped switch-operation flag synchronously, or returns `null` if busy / disconnected. */
   function beginSwitchOp(): (() => void) | null {
     if (isCalibrating()) {
-      useToast().show(tr('device.calibrating'), 'error');
+      useToast().show(device.calibratingText(), 'error');
       return null;
     }
     if (restoreRunning.value || switchOpRunning.value) return null;
@@ -3087,7 +3087,7 @@ export const useMkbwStore = defineStore('mkbw', () => {
   /** Probing per-feature facts without saving a backup (useful for card checks or tests, v6.44 (R-a), v6.44b V44-6, v6.45 C4C-R1). */
   function probeFeatures(): Promise<void> {
     if (isCalibrating()) {
-      useToast().show(tr('device.calibrating'), 'error');
+      useToast().show(device.calibratingText(), 'error');
       return Promise.resolve();
     }
     if (restoreRunning.value) {
@@ -3260,7 +3260,7 @@ export const useMkbwStore = defineStore('mkbw', () => {
   /** "Đọc lại" button after a failed facts read or blocked dirty map (§14.3.1, v6.44 (R-a), v6.44b V44-6, v6.45 C4C-R1, DESIGN v6.49 P1 / P3 / D-1). */
   function retryFactsRead(): Promise<boolean> {
     if (isCalibrating()) {
-      useToast().show(tr('device.calibrating'), 'error');
+      useToast().show(device.calibratingText(), 'error');
       return Promise.resolve(false);
     }
     if (restoreRunning.value) {
@@ -4743,7 +4743,7 @@ export const useMkbwStore = defineStore('mkbw', () => {
   /** Page-called "Đọc lại" replug check (§14.11, v6.44 (R-a), v6.44b V44-6, v6.45 C4C-R1): runs through the facts-task chain. */
   function runReplugCheck(): Promise<ReplugCheckResult> {
     if (isCalibrating()) {
-      const text = tr('device.calibrating');
+      const text = device.calibratingText();
       useToast().show(text, 'error');
       return Promise.resolve({
         checkedCount: 0,
@@ -5882,7 +5882,7 @@ export const useMkbwStore = defineStore('mkbw', () => {
     if (!device.connected || device.support !== 'generic' || !(t instanceof BaseTransport) || !kbKey) {
       return tr('error.notConnected');
     }
-    if (isCalibrating()) return tr('device.calibrating');
+    if (isCalibrating()) return device.calibratingText();
     if (restoreRunning.value) return tr('mkbw.restore.running');
     if (switchOpRunning.value) return tr('mkbw.refusal.switching');
     const un = unreadableRecord.value;
@@ -6846,7 +6846,7 @@ export const useMkbwStore = defineStore('mkbw', () => {
       const pinia = getActivePinia();
       const calPhase = pinia && 'calibration' in pinia.state.value ? useCalibrationStore().phase : 'idle';
       if (device.calibrationLocked() || device.staleCalibration || calPhase === 'running' || calPhase === 'finishing') {
-        throw new PermanentSyncError(tr('device.calibrating'));
+        throw new PermanentSyncError(device.calibratingText());
       }
       // V14-1: union stored journal/stop BEFORE every write check so another tab's entry blocks immediately!
       syncUnionFromStorage(activeKbKey.value, activeNoSerial.value);
@@ -6944,7 +6944,7 @@ export const useMkbwStore = defineStore('mkbw', () => {
       syncProfileNamesFromTransport();
     },
     enqueueRefusal: (kind?: WriteKind) => {
-      if (isCalibrating()) return tr('device.calibrating');
+      if (isCalibrating()) return device.calibratingText();
       if (restoreRunning.value) return tr('mkbw.restore.running');
       if (switchOpRunning.value) return tr('mkbw.refusal.switching');
       // DESIGN v6.49 P2 / P3: refuse edits while a pending backup read covers them; never leave them queued.

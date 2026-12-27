@@ -605,9 +605,9 @@ describe('G-CAL-7: beforeBatch gate blocks locked, running, finishing and staleC
     const ok = await sync.runGenericBatch([makePerfJob(k0, before, 1.4, (r) => dropped.push(r))], { outcome });
 
     expect(ok).toBe(false);
-    expect(outcome.text).toBe(tr('device.calibrating'));
+    expect(outcome.text).toBe(tr('calibration.leftStopFailedShort'));
     expect(outcome.source).toBe('own');
-    expect(dropped).toEqual([`direct-perf: ${tr('device.calibrating')}`]);
+    expect(dropped).toEqual([`direct-perf: ${tr('calibration.leftStopFailedShort')}`]);
     expect(mock.frameLog.length).toBe(from);
     expect(mkbw.writeLog.length).toBe(logBefore);
     expect(mkbw.sessionStop).toBeNull();

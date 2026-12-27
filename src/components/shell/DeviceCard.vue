@@ -21,7 +21,7 @@ const calibrating = computed(() => calibration.phase !== 'idle' || device.calibr
 const firmware = useFirmwareStore();
 // Calibrating, or a firmware session / rescue mode (DESIGN FW §3.4): no change of keyboard, model or connection.
 const locked = computed(() => calibrating.value || firmware.active);
-const calibratingTitle = computed(() => (firmware.active ? t('fw.pill') : calibrating.value ? t('device.calibrating') : undefined));
+const calibratingTitle = computed(() => (firmware.active ? t('fw.pill') : calibrating.value ? device.calibratingText() : undefined));
 // Short labels so the three fit the 222 px card; the full name is in the title.
 const demoModels = computed(() => [
   { value: 'max' as const, label: t('device.demoMax'), title: 'AE64 Max' },

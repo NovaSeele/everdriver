@@ -178,13 +178,7 @@ async function onRetryStop() {
   if (retryingStop.value) return;
   retryingStop.value = true;
   try {
-    let ok: boolean;
-    if (device.staleCalibration) {
-      ok = await device.retryLeftCalibration();
-    } else {
-      ok = await cal.retryStop();
-      if (ok) toast.show(t('calibration.leftStoppedRetry'), 'success');
-    }
+    const ok = await cal.retryOwedStop();
     await nextTick();
     if (ok) focusStart();
     else if (stopPending.value) focusRetryStop();

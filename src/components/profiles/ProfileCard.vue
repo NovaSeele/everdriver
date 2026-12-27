@@ -181,7 +181,7 @@ function onKey(e: KeyboardEvent) {
           :icon="IconPencil"
           size="sm"
           :label="t('pf.renameName', { name })"
-          :title="calibrating ? t('device.calibrating') : t('device.rename')"
+          :title="calibrating ? device.calibratingText() : t('device.rename')"
           :disabled="busy"
           @click="emit('edit')"
         />
