@@ -681,7 +681,7 @@ describe('3.2 & 6 desktop update store', () => {
 describe('5 & 6 safety checks: every busy reason, drafts, and races (desktop and web)', () => {
   type BusyCase = {
     name: string;
-    expectedKey: 'update.busyFirmware' | 'update.busyCalibration' | 'calibration.leftStopFailed' | 'update.busyWrite';
+    expectedKey: 'update.busyFirmware' | 'update.busyCalibration' | 'update.busyWrite';
     expectedAppKey: 'update.busyFirmware' | 'appcfg.busyCal' | 'calibration.leftStopFailed' | 'appcfg.busyWrite' | null;
     activate: () => () => void;
   };
@@ -710,7 +710,7 @@ describe('5 & 6 safety checks: every busy reason, drafts, and races (desktop and
       },
       {
         name: 'calibration stopFailed',
-        expectedKey: 'calibration.leftStopFailed',
+        expectedKey: 'update.busyCalibration',
         expectedAppKey: 'calibration.leftStopFailed',
         activate: () => {
           const cal = useCalibrationStore();
@@ -720,7 +720,7 @@ describe('5 & 6 safety checks: every busy reason, drafts, and races (desktop and
       },
       {
         name: 'device staleCalibration',
-        expectedKey: 'calibration.leftStopFailed',
+        expectedKey: 'update.busyCalibration',
         expectedAppKey: 'calibration.leftStopFailed',
         activate: () => {
           const dev = useDeviceStore();
@@ -730,7 +730,7 @@ describe('5 & 6 safety checks: every busy reason, drafts, and races (desktop and
       },
       {
         name: 'device calibrationLocked()',
-        expectedKey: 'calibration.leftStopFailed',
+        expectedKey: 'update.busyCalibration',
         expectedAppKey: 'calibration.leftStopFailed',
         activate: () => {
           const spy = vi.spyOn(useDeviceStore(), 'calibrationLocked').mockReturnValue(true);

@@ -464,7 +464,7 @@ describe('R3: Finish succeeds, post-stop read fails -> warn toast, focus Start, 
 
 // ================================================================== R4
 
-describe('R4: lost stop focus (R4a), toast dismiss (R4b), stopFailed text (R4c), and five R4d texts', () => {
+describe('R4: lost stop focus (R4a), toast dismiss (R4b), stopFailed text (R4c), and four R4d texts', () => {
   it('R4c: calibration.stopFailed names both retry button and replug in vi, en and zh', () => {
     for (const [loc, dict] of [['vi', viDict], ['en', enDict], ['zh', zhDict]] as const) {
       expect(dict['calibration.stopFailed'], `${loc} names leftRetry`).toContain(dict['calibration.leftRetry']);
@@ -557,7 +557,7 @@ describe('R4: lost stop focus (R4a), toast dismiss (R4b), stopFailed text (R4c),
     expect(toasts().map((x) => [x.kind, x.text])).toEqual([['success', t('calibration.leftStoppedRetry')]]);
   });
 
-  it('R4d: all five texts show calibration.leftStopFailed while stopOwed, and keep their session texts while running', async () => {
+  it('R4d: all four texts show calibration.leftStopFailed while stopOwed, and keep their session texts while running', async () => {
     const { device, cal } = await connectGeneric('g60', { calTimeout: 'stop' });
     await cal.start();
     expect(await cal.cancel()).toBe(false);
@@ -592,19 +592,19 @@ describe('R4: lost stop focus (R4a), toast dismiss (R4b), stopFailed text (R4c),
     expect(app.busyReason.value).toBe(owed);
     expect(app.busyNow()).toBe(owed);
 
-    // 4. update store (update.busyCalibration)
+    // 4. update store: its own text stays true here (update.busyCalibration)
     const update = useUpdateStore();
     update.availableInfo = { version: '99.0.0', builtAt: '' };
-    expect(update.busyReason).toBe(owed);
+    expect(update.busyReason).toBe(t('update.busyCalibration'));
     await update.apply();
-    expect(update.error).toBe(owed);
+    expect(update.error).toBe(t('update.busyCalibration'));
 
     // 5. calibration.closeBlocked
     clearToasts();
     cal.onCloseBlocked();
     expect(toasts().map((x) => [x.kind, x.text])).toEqual([['warn', owed]]);
 
-    // Session running: all five keep their original session texts.
+    // Session running: all four keep their original session texts.
     cal.phase = 'running';
     await nextTick();
     expect(cal.stopOwed).toBe(false);
