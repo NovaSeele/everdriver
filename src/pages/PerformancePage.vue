@@ -59,7 +59,7 @@ const profileName = computed(() => (profilesUnknown.value ? t('mkb.common.unknow
 const scopeText = (s: Scope) => (s === 'profile' ? t('ptab.scopeProfile', { name: profileName.value }) : s === 'board' ? t('ptab.scopeBoard') : t('ptab.scopeRead'));
 const tabItems = computed(() => TABS.map((x) => ({
   id: x.id, title: t(x.title), sub: t(x.sub), icon: x.icon, tone: x.tone, scope: scopeText(x.scope),
-  disabled: calBusy.value && x.id !== 'calibration', hint: calBusy.value ? t('ptab.locked') : undefined,
+  disabled: calBusy.value && x.id !== 'calibration', hint: calBusy.value ? t(cal.stopOwed ? 'calibration.leftStopFailed' : 'ptab.locked') : undefined,
 })));
 const current = computed(() => TABS.find((x) => x.id === tab.value)!);
 /** "Đang sửa profile {name}" around the name, which is user data: the one part of the line allowed to end in "…". */
@@ -90,7 +90,7 @@ onBeforeRouteUpdate((to) => {
   // While a calibration session runs, only the Calibration tab can be open: Back and links to another tab stay put, with
   // a toast saying why (DESIGN L §11.2). The draft guard below refuses without one: its own Dialog asks.
   if (calBusy.value && tabOf(to) !== 'calibration') {
-    toast.show(t(cal.phase === 'finishing' ? 'ptab.lockedFinishing' : 'ptab.locked'), 'warn');
+    toast.show(t(cal.stopOwed ? 'calibration.leftStopFailed' : cal.phase === 'finishing' ? 'ptab.lockedFinishing' : 'ptab.locked'), 'warn');
     return false;
   }
   return draftGuard(to);
@@ -125,7 +125,7 @@ onBeforeUnmount(offGate);
                 </template>
               </span>
             </span>
-            <span v-if="calBusy" class="ph__cell ph__lock"><IconLock :size="15" stroke-width="2" aria-hidden="true" /><span>{{ t('ptab.locked') }}</span></span>
+            <span v-if="calBusy" class="ph__cell ph__lock"><IconLock :size="15" stroke-width="2" aria-hidden="true" /><span>{{ t(cal.stopOwed ? 'calibration.leftStopFailed' : 'ptab.locked') }}</span></span>
             <span v-else class="ph__cell ph__desc">{{ t(current.sub) }}</span>
           </p>
           <!-- the open tab's view tools (Travel teleports its chips here); empty: hidden -->

@@ -31,7 +31,7 @@ import { useSwitchFetchStore } from './switchFetch';
 import { BaseTransport, GenericIdentityChangedError, NoEchoError } from '../protocol/client';
 import type { WriteKind } from '../protocol/genericWrite';
 import { TabLockedError } from '../protocol/tabLock';
-import { calibrationFlagKey, clearCalibrationFlag, readCalibrationFlag } from '../data/calibrationFlag';
+import { calibrationFlagKey, readCalibrationFlag } from '../data/calibrationFlag';
 import { leaveTakenOver } from '../composables/leaveGate';
 import { FIRMWARE_UI_HIDDEN } from '../config/firmwareUi';
 
@@ -318,6 +318,7 @@ export const useDeviceStore = defineStore('device', () => {
   function checkGenericLiveness(t: Ae64Transport): Promise<void> {
     if (livenessCheck?.t === t) return livenessCheck.promise;
     const mine = session;
+    const conn = connection.value;
     const expectedBoardHex = info.value?.boardIdHex.toLowerCase();
     const flagKey = calibrationFlagKey(support.value, info.value, t.identity);
     const token = {};
@@ -352,8 +353,7 @@ export const useDeviceStore = defineStore('device', () => {
         if (!identityDrift && !hasIdentityChanged(t) && t.calibrationLocked && t.connected) {
           try {
             await t.stopCalibration();
-            clearCalibrationFlag(flagKey);
-            if (mine === session && transport.value === t && t.support === 'generic') forgetGenericPerfCaches();
+            useCalibrationStore().noteStopAnswered(conn, t, flagKey, t.support === 'generic');
           } catch {
             // keep flag and proceed to close
           }
@@ -417,7 +417,8 @@ export const useDeviceStore = defineStore('device', () => {
 
   /** Calibration is running or the keyboard may still be in calibration mode: the user may not leave it (nothing here ever stops it). */
   function calibrationBusy(): boolean {
-    return useCalibrationStore().phase !== 'idle' || calibrationLocked() || staleCalibration.value;
+    const cal = useCalibrationStore();
+    return cal.phase !== 'idle' || cal.stopFailed || calibrationLocked() || staleCalibration.value;
   }
 
   /** CAL-ALL G1: forget generic `04 01` caches outside Lock 2 without instantiating stores on AE64. */
@@ -871,6 +872,7 @@ export const useDeviceStore = defineStore('device', () => {
     flagKey: string | null = info.value?.serialHex ?? null,
     mine: number = session,
   ): Promise<boolean> {
+    const conn = connection.value;
     t.lockCalibration();
     try {
       await t.stopCalibration();
@@ -878,13 +880,12 @@ export const useDeviceStore = defineStore('device', () => {
       if (await closeIfIdentityChanged(t, mine, err)) return false;
       if (mine !== session || transport.value !== t || !t.connected) return false;
       staleCalibration.value = true;
-      useToast().show(tr('calibration.leftStopFailed'), 'error', 20000, { label: tr('calibration.leftRetry'), run: () => void retryLeftCalibration() });
+      const toastId = useToast().show(tr('calibration.leftStopFailed'), 'error', 20000, { label: tr('calibration.leftRetry'), run: () => void retryLeftCalibration() });
+      useCalibrationStore().trackStopToast(toastId);
       return false;
     }
-    clearCalibrationFlag(flagKey);
+    useCalibrationStore().noteStopAnswered(conn, t, flagKey, t.support === 'generic');
     if (mine !== session || transport.value !== t) return true;
-    if (t.support === 'generic') forgetGenericPerfCaches();
-    staleCalibration.value = false;
     useToast().show(tr(atConnect ? 'calibration.leftStopped' : 'calibration.leftStoppedRetry'), atConnect ? 'warn' : 'success', 8000);
     return true;
   }

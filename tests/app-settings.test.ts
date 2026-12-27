@@ -537,7 +537,7 @@ describe('item 7: locked while the keyboard is busy (store level; the buttons ar
     const { device, reload, app } = await ready();
     expect(app.busyReason.value).toBeNull();
     vi.spyOn(device, 'calibrationLocked').mockReturnValue(true);
-    await expect(app.applyAndReload('reset')).rejects.toThrow(t('appcfg.busyCal'));
+    await expect(app.applyAndReload('reset')).rejects.toThrow(t('calibration.leftStopFailed'));
     untouched(reload);
   });
 });

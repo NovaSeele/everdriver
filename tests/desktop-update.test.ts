@@ -681,8 +681,8 @@ describe('3.2 & 6 desktop update store', () => {
 describe('5 & 6 safety checks: every busy reason, drafts, and races (desktop and web)', () => {
   type BusyCase = {
     name: string;
-    expectedKey: 'update.busyFirmware' | 'update.busyCalibration' | 'update.busyWrite';
-    expectedAppKey: 'update.busyFirmware' | 'appcfg.busyCal' | 'appcfg.busyWrite' | null;
+    expectedKey: 'update.busyFirmware' | 'update.busyCalibration' | 'calibration.leftStopFailed' | 'update.busyWrite';
+    expectedAppKey: 'update.busyFirmware' | 'appcfg.busyCal' | 'calibration.leftStopFailed' | 'appcfg.busyWrite' | null;
     activate: () => () => void;
   };
 
@@ -710,8 +710,8 @@ describe('5 & 6 safety checks: every busy reason, drafts, and races (desktop and
       },
       {
         name: 'calibration stopFailed',
-        expectedKey: 'update.busyCalibration',
-        expectedAppKey: 'appcfg.busyCal',
+        expectedKey: 'calibration.leftStopFailed',
+        expectedAppKey: 'calibration.leftStopFailed',
         activate: () => {
           const cal = useCalibrationStore();
           cal.stopFailed = true;
@@ -720,8 +720,8 @@ describe('5 & 6 safety checks: every busy reason, drafts, and races (desktop and
       },
       {
         name: 'device staleCalibration',
-        expectedKey: 'update.busyCalibration',
-        expectedAppKey: 'appcfg.busyCal',
+        expectedKey: 'calibration.leftStopFailed',
+        expectedAppKey: 'calibration.leftStopFailed',
         activate: () => {
           const dev = useDeviceStore();
           dev.staleCalibration = true;
@@ -730,8 +730,8 @@ describe('5 & 6 safety checks: every busy reason, drafts, and races (desktop and
       },
       {
         name: 'device calibrationLocked()',
-        expectedKey: 'update.busyCalibration',
-        expectedAppKey: 'appcfg.busyCal',
+        expectedKey: 'calibration.leftStopFailed',
+        expectedAppKey: 'calibration.leftStopFailed',
         activate: () => {
           const spy = vi.spyOn(useDeviceStore(), 'calibrationLocked').mockReturnValue(true);
           return () => { spy.mockRestore(); };

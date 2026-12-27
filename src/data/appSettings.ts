@@ -15,6 +15,7 @@ import { isDemoSeed } from '../protocol/mock';
 import { APPCFG_DONE_KEY, setAppcfgDone } from './appcfgDone';
 import { MOVED_KEY } from '../move/dataMove';
 import { MOVE_DONE_KEY } from '../move/moveDone';
+import { useCalibrationStore } from '../stores/calibration';
 import { useSyncStore } from '../stores/sync';
 import { LABS_FIRMWARE_KEY } from '../stores/firmware';
 import { keyboardBusyKind } from '../update/busy';
@@ -241,7 +242,10 @@ export function useAppSettings() {
   function busyNow(): string | null {
     const kind = keyboardBusyKind();
     if (kind === 'firmware') return t('update.busyFirmware');
-    if (kind === 'calibration') return t('appcfg.busyCal');
+    if (kind === 'calibration') {
+      const cal = useCalibrationStore();
+      return t(cal.stopOwed || cal.phase === 'idle' ? 'calibration.leftStopFailed' : 'appcfg.busyCal');
+    }
     if (kind === 'write') return t('appcfg.busyWrite');
     return null;
   }

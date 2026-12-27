@@ -863,7 +863,7 @@ describe('CAL-ALL §6.6, S4, G2 & tailError: every A4 quirk, retries, and tail f
     expect(cal.phase).toBe('idle');
     expect(cal.stopFailed).toBe(false);
     expect(perf.loadError).not.toBeNull();
-    expect(cal.tailError).toBe(perf.loadError);
+    expect(cal.tailError).toBe(`${tr('perf.loadFailed')} ${perf.loadError}`);
     expect(device.calibrationLocked()).toBe(false);
     expect(readCalibrationFlag()).toBeNull();
 

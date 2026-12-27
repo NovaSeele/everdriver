@@ -46,9 +46,11 @@ let unmounted = false;
 /** What the session card shows (DESIGN D §3.2). */
 const mode = computed<'loading' | 'loaderr' | 'running' | 'saved' | 'none'>(() => {
   if (cal.phase !== 'idle') return 'running'; // starting too: the Start button spins as before
-  if (!cal.loaded) return cal.error ? 'loaderr' : 'loading';
+  if (!cal.loaded) return cal.error && cal.errorFrom !== 'refused' ? 'loaderr' : 'loading';
   return cal.lastSaved !== null ? 'saved' : 'none';
 });
+/** R6: only show the green result row when at least one key was confirmed. */
+const hasSavedKeys = computed(() => (cal.lastSaved?.length ?? 0) > 0);
 
 // ---- Keys (D2): the whole key lit in its status colour (part A's glow). The user chose this over the 5px LED bar of
 // before (PLAN D2, 13/11). Plain --ok on a lit face: the text-mixed green the thin bar needed turns a light theme's key
@@ -144,34 +146,48 @@ function buildChips(): Chip[] {
   return out;
 }
 /** The right column: the list; the green line only when every pressed key was confirmed by the firmware (status 2,
- *  DESIGN D §5: % and ⤓ are readings, not the firmware's word); a neutral line for keys still waiting / kept old. */
+ *  DESIGN D §5: % and ⤓ are readings, not the firmware's word); a neutral line for keys still waiting / kept old.
+ *  R1: never show "waiting for the keyboard to confirm" or "no key pressed yet" while finishing. */
 const right = computed<'attn' | 'ok' | 'wait' | 'empty' | null>(() => {
   if (chips.value.length) return 'attn';
   const m = mode.value;
-  if ((m === 'running' || m === 'saved') && cal.pressedIds.length) return cal.waitIds.length ? 'wait' : 'ok';
-  return m === 'running' ? 'empty' : null;
+  if ((m === 'running' || m === 'saved') && cal.pressedIds.length) {
+    return cal.waitIds.length ? (cal.phase === 'finishing' ? null : 'wait') : 'ok';
+  }
+  return m === 'running' && cal.phase !== 'finishing' ? 'empty' : null;
 });
-const progress = computed(() => (running.value ? cal.newCount : shownCalibratedCount.value));
+const progress = computed(() => (inSession.value ? cal.sessionNewCount : shownCalibratedCount.value));
 const barScale = computed(() => (cal.loaded && cal.total > 0 ? Math.min(1, progress.value / cal.total) : 0));
 /** Failure text for a session that ended badly: says whether the keyboard may still be calibrating. */
 const sessionError = computed(() => {
+  // R2: 02 06 00 was never sent: the refusal toast says why, no note that outlives the reason.
+  if (cal.errorFrom === 'refused') return cal.stopFailed ? t('calibration.stopFailed') : null;
   // Reading the state failed: no session ran, so say only that (the card's first line says it while nothing was read yet).
-  if (cal.readFailed && !cal.stopFailed) return cal.loaded && cal.error ? t('calibration.loadFailed', { error: cal.error }) : null;
+  if (cal.errorFrom === 'read' && !cal.stopFailed) return cal.loaded && cal.error ? t('calibration.loadFailed', { error: cal.error }) : null;
   if (cal.error) return `${t('calibration.failed', { error: cal.error })} ${cal.stopFailed ? t('calibration.stopFailed') : t('calibration.stoppedNotSaved')}`;
   return cal.stopFailed ? t('calibration.stopFailed') : null;
 });
 const loadError = computed(() => (cal.error && !cal.loaded ? t('calibration.loadFailed', { error: cal.error }) : null));
 /** The keyboard may still be calibrating: the notes carry "Try again" (the device card hides its own when narrow). */
-const stopPending = computed(() => cal.phase === 'idle' && (cal.stopFailed || device.staleCalibration));
-const alertText = computed(() => (cal.phase !== 'idle' ? null : device.staleCalibration ? t('calibration.leftStopFailed') : sessionError.value));
+const stopPending = computed(() => cal.stopOwed);
+const alertText = computed(() => (
+  cal.phase !== 'idle' ? null : device.staleCalibration ? t('calibration.leftStopFailed') : sessionError.value ?? (cal.stopOwed ? t('calibration.leftStopFailed') : null)
+));
 const retryingStop = ref(false);
 async function onRetryStop() {
   if (retryingStop.value) return;
   retryingStop.value = true;
   try {
-    if (device.staleCalibration) { await device.retryLeftCalibration(); return; } // shows its own message
-    const ok = await cal.retryStop();
-    if (ok) toast.show(t('calibration.leftStoppedRetry'), 'success');
+    let ok: boolean;
+    if (device.staleCalibration) {
+      ok = await device.retryLeftCalibration();
+    } else {
+      ok = await cal.retryStop();
+      if (ok) toast.show(t('calibration.leftStoppedRetry'), 'success');
+    }
+    await nextTick();
+    if (ok) focusStart();
+    else if (stopPending.value) focusRetryStop();
   } finally {
     retryingStop.value = false;
   }
@@ -238,6 +254,9 @@ const tkEl = ref<{ $el: HTMLElement } | null>(null);
 /** The keyboard frame (TabKeyboard's .tk__board, which keeps the class `board`). */
 const boardEl = (): HTMLElement | null => tkEl.value?.$el.querySelector<HTMLElement>('.board') ?? null;
 const focusStart = () => actionsEl.value?.querySelector<HTMLElement>('button')?.focus();
+const focusRetryStop = () => sessionEl.value?.$el.querySelector<HTMLElement>('[data-testid="cal-retry-stop"]')?.focus();
+const focusIdle = () => (stopPending.value ? focusRetryStop() : focusStart());
+const showStopToast = (text: string) => { cal.trackStopToast(toast.show(text, 'error')); };
 
 /** Scroll the page so the whole session card shows, never past the keyboard's top (the rule of part C's ?check=1). */
 function revealSession(): void {
@@ -263,7 +282,17 @@ async function begin() {
   confirmOpen.value = false;
   await cal.start();
   if (unmounted) { await cal.cancel(); return; }
-  if (cal.error) { toast.show(sessionError.value ?? '', 'error'); return; }
+  if (cal.error) {
+    const text = cal.errorFrom === 'refused' ? cal.error : (sessionError.value ?? cal.error);
+    if (cal.stopFailed) {
+      showStopToast(text);
+      await nextTick();
+      focusRetryStop();
+    } else {
+      toast.show(text, 'error');
+    }
+    return;
+  }
   if (cal.phase !== 'running') {
     if (cal.startRefusal) toast.show(cal.startRefusal, 'error');
     return;
@@ -280,14 +309,26 @@ async function begin() {
 async function commit() {
   const ok = await cal.finish();
   if (cal.lastSaved !== null) {
-    toast.show(t('calibration.saved'), 'success');
-    await nextTick();
-    resultEl.value?.querySelector<HTMLElement>('button')?.focus({ preventScroll: true }); // Finish is gone: not to body
-    revealSession(); // the result row is taller than the status line: keep the whole card on screen (§2), same rule as at start
-  } else if (!ok) {
-    toast.show(sessionError.value ?? '', 'error');
+    if (cal.lastSaved.length > 0) {
+      toast.show(t('calibration.saved'), 'success');
+      await nextTick();
+      resultEl.value?.querySelector<HTMLElement>('button')?.focus({ preventScroll: true }); // Finish is gone: not to body
+      revealSession(); // the result row is taller than the status line: keep the whole card on screen (§2), same rule as at start
+    } else {
+      toast.show(t('calibration.stoppedNotSaved'), 'info');
+      await nextTick();
+      focusStart();
+    }
+  } else if (ok && cal.tailError) {
+    toast.show(`${t('calibration.stoppedNotSaved')} ${cal.tailError}`, 'warn');
     await nextTick();
     focusStart();
+  } else if (!ok) {
+    const text = sessionError.value ?? '';
+    if (cal.stopFailed) showStopToast(text);
+    else toast.show(text, 'error');
+    await nextTick();
+    focusIdle();
   }
 }
 
@@ -320,29 +361,33 @@ async function saveAnyway() {
 // The leave question too (DESIGN L §3.2 d): stay on the page to see why the session ended; the next leave does not ask.
 watch(() => cal.phase, (p) => { if (p !== 'running') { finishAsk.value = false; leaveTo.value = null; } });
 // Closed without saving (Keep pressing, Esc, backdrop, or closed above): the Dialog gives focus back to Finish, where a
-// Space / Enter typed by the board would save. Move it on: the status line while running, Start once the session ended.
+// Space / Enter typed by the board would save. Move it on: the status line while running, Try again / Start once idle.
 watch(finishAsk, async (open, was) => {
   if (open || !was || savingFromDialog) return;
   await nextTick();
   if (cal.phase === 'running') runningEl.value?.focus({ preventScroll: true });
-  else if (cal.phase === 'idle') focusStart();
+  else if (cal.phase === 'idle') focusIdle();
 });
 
 // The session ended on its own (a failed read, a lost connection): the status line that held focus is gone and focus would
-// fall to body. Start, as after the dialog closes on an ended session (§7). Only when focus was really lost.
+// fall to body. Try again (after a lost stop) or Start, as after the dialog closes (§7). Only when focus was really lost.
 watch(() => cal.phase, async (p, was) => {
   if (p !== 'idle' || (was !== 'running' && was !== 'finishing') || !cal.error) return;
   await nextTick();
   const a = document.activeElement;
-  if (!a || a === document.body) focusStart();
+  if (!a || a === document.body) focusIdle();
 });
 
 async function cancel() {
   const ok = await cal.cancel();
   if (ok) toast.show(t('calibration.cancelled'), 'info');
-  else toast.show(`${t('calibration.cancelFailed', { error: cal.error ?? '' })} ${cal.stopFailed ? t('calibration.stopFailed') : ''}`.trim(), 'error');
+  else {
+    const text = `${t('calibration.cancelFailed', { error: cal.error ?? '' })} ${cal.stopFailed ? t('calibration.stopFailed') : ''}`.trim();
+    if (cal.stopFailed) showStopToast(text);
+    else toast.show(text, 'error');
+  }
   await nextTick();
-  focusStart();
+  focusIdle();
 }
 
 function recheck() {
@@ -385,7 +430,7 @@ watch(leaveOpen, async (open, was) => {
   if (open || !was || leaving) return;
   await nextTick();
   if (cal.phase === 'running') runningEl.value?.focus({ preventScroll: true });
-  else if (cal.phase === 'idle') focusStart();
+  else if (cal.phase === 'idle') focusIdle();
 });
 
 // demo: PC keyboard presses bottom out the matching key
@@ -482,8 +527,8 @@ onBeforeUnmount(() => {
           <Button size="sm" variant="ghost" :icon="IconRefresh" @click="cal.refresh()">{{ t('calibration.retry') }}</Button>
         </div>
         <p v-else-if="mode === 'loading'" class="hint" role="status">{{ t('calibration.loading') }}</p>
-        <p v-else-if="mode === 'running'" ref="runningEl" class="running" role="status" tabindex="-1"><span class="pulse" />{{ t('calibration.running') }}</p>
-        <div v-else-if="mode === 'saved'" ref="resultEl" class="result" role="status">
+        <p v-else-if="mode === 'running'" ref="runningEl" class="running" role="status" tabindex="-1"><span class="pulse" />{{ cal.phase === 'finishing' ? t('calibration.ending') : t('calibration.running') }}</p>
+        <div v-else-if="mode === 'saved' && hasSavedKeys" ref="resultEl" class="result" role="status">
           <IconCircleCheck :size="20" aria-hidden="true" />
           <div>
             <p class="result__t">{{ t('calibration.result', { n: cal.sessionNewCount }) }}</p>
@@ -491,6 +536,7 @@ onBeforeUnmount(() => {
           </div>
           <Button variant="primary" size="sm" :icon="IconActivity" @click="recheck">{{ t('calibration.recheck') }}</Button>
         </div>
+        <p v-else-if="mode === 'saved'" class="stopped" role="status">{{ t('calibration.stoppedNotSaved') }}</p>
         <p v-else-if="shownUncalCount === 0" class="done" role="status"><IconCheck :size="14" />{{ t('calibration.allDone', { n: cal.total }) }}</p>
         <p v-else class="warn">{{ t('calibration.uncalibrated', { n: shownUncalCount }) }}</p>
       </div>
@@ -501,7 +547,7 @@ onBeforeUnmount(() => {
         </template>
         <Button
           v-else
-          :variant="mode === 'saved' ? 'secondary' : 'primary'"
+          :variant="mode === 'saved' && hasSavedKeys ? 'secondary' : 'primary'"
           :icon="IconPlayerPlay"
           :loading="cal.phase === 'starting'"
           :disabled="cal.startRefusal !== null || !cal.loaded"
@@ -522,8 +568,8 @@ onBeforeUnmount(() => {
           :uncal="cal.loaded ? shownUncalCount : null"
           :total="cal.total"
         />
-        <p v-if="cal.loaded" class="sub">{{ running ? t('calibration.progressSession', { n: progress, total: cal.total }) : t('calibration.progress', { n: progress, total: cal.total }) }}</p>
-        <div class="bar" :class="{ 'bar--new': running }" aria-hidden="true"><span :style="{ transform: `scaleX(${barScale})` }" /></div>
+        <p v-if="cal.loaded" class="sub">{{ inSession ? t('calibration.progressSession', { n: progress, total: cal.total }) : t('calibration.progress', { n: progress, total: cal.total }) }}</p>
+        <div class="bar" :class="{ 'bar--new': inSession }" aria-hidden="true"><span :style="{ transform: `scaleX(${barScale})` }" /></div>
       </div>
       <div v-if="right === 'attn'" class="attn">
         <div class="attn__head"><span :id="attnId" class="micro">{{ t('calibration.attention') }}</span><span class="attn__n">{{ chips.length }}</span></div>
@@ -548,7 +594,7 @@ onBeforeUnmount(() => {
             </button>
           </li>
         </ul>
-        <p class="attn__hint">{{ mode === 'running' ? t('calibration.attentionHint') : t('calibration.attentionHintAfter') }}</p>
+        <p v-if="cal.phase !== 'finishing'" class="attn__hint">{{ mode === 'running' ? t('calibration.attentionHint') : t('calibration.attentionHintAfter') }}</p>
       </div>
       <p v-else-if="right === 'ok'" class="okline"><IconCircleCheck :size="16" aria-hidden="true" />{{ t('calibration.allDeep') }}</p>
       <p v-else-if="right === 'wait'" class="okline okline--wait">
@@ -570,7 +616,7 @@ onBeforeUnmount(() => {
           @click="onRetryStop"
         >{{ t('calibration.leftRetry') }}</Button>
       </div>
-      <p v-if="cal.tailError && cal.phase === 'idle'" class="warn" role="alert" data-testid="cal-tail-error">{{ t('perf.loadFailed') }} {{ cal.tailError }}</p>
+      <p v-if="cal.tailError && cal.phase === 'idle'" class="warn" role="alert" data-testid="cal-tail-error">{{ cal.tailError }}</p>
       <p v-if="cal.startRefusal !== null && !stopPending" class="warn" data-testid="cal-start-refusal">{{ cal.startRefusal }}</p>
       <p v-if="device.demo" class="hint">{{ t('calibration.demoHint') }}</p>
     </div>
@@ -650,6 +696,7 @@ onBeforeUnmount(() => {
 .aside__adc { flex: none; margin-left: auto; margin-top: 1px; white-space: nowrap; }
 
 .hint { color: var(--fg-3); font-size: var(--fs-label); }
+.stopped { color: var(--fg-2); font-size: var(--fs-label); }
 .keys { flex-basis: 100%; margin: 0; color: var(--fg-3); font-size: var(--fs-label); }
 .warn { color: var(--warn); font-size: var(--fs-label); }
 .alert {

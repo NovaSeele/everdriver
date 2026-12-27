@@ -348,7 +348,7 @@ describe('W-12: calibration left running by an earlier page', () => {
     await flushPromises();
     const tabBtn = (title: string) => page.findAll('button').find((b) => b.text().includes(title))!;
     expect(tabBtn(tr('ptab.travel')).attributes('disabled')).toBeDefined();
-    expect(page.text()).toContain(tr('ptab.locked'));
+    expect(page.text()).toContain(tr('calibration.leftStopFailed'));
     // the device card offers the retry too
     const card = keep(mount(DeviceCard, { attachTo: document.body }));
     expect(card.find('[data-test="stale-calibration"]').exists()).toBe(true);

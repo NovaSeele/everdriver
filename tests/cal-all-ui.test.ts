@@ -409,7 +409,7 @@ describe('stopFailed retry button, tailError warning, and U5 odd statuses', () =
     const cal = useCalibrationStore();
     vi.spyOn(cal, 'refresh').mockResolvedValue(undefined);
     cal.loaded = true;
-    cal.tailError = 'read timeout';
+    cal.tailError = `${t('perf.loadFailed')} read timeout`;
 
     const router = makeRouter();
     await router.push('/performance?tab=calibration');
@@ -420,8 +420,7 @@ describe('stopFailed retry button, tailError warning, and U5 odd statuses', () =
     const warn = w.find('[data-testid="cal-tail-error"]');
     expect(warn.exists()).toBe(true);
     expect(warn.classes()).toContain('warn');
-    expect(warn.text()).toContain(t('perf.loadFailed'));
-    expect(warn.text()).toContain('read timeout');
+    expect(warn.text()).toBe(cal.tailError);
 
     // Hidden while running
     cal.phase = 'running';

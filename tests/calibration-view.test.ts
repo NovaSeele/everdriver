@@ -316,7 +316,7 @@ describe('"Save calibration?" (instead of window.confirm)', () => {
       expect(cal.lastSaved).toBe(null);
       expect(w!.find('.result').exists()).toBe(false);
       expect(w!.find('.ses__notes .alert').exists()).toBe(true);
-      expect(document.activeElement?.textContent?.trim()).toBe(t('calibration.start')); // the session ended: Start
+      expect(document.activeElement?.textContent?.trim()).toBe(cal.stopFailed ? t('calibration.leftRetry') : t('calibration.start')); // lost stop → Try again; else Start
       vi.restoreAllMocks();
     });
   }

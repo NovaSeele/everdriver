@@ -10,6 +10,7 @@ import { TransportTimeoutError, isRtMode } from '../protocol';
 import type { AxisDataType, Performance, PhysicalKey } from '../protocol';
 import { t as tr } from '../i18n/vi';
 import { useToast } from '../components/ui/toast';
+import { useCalibrationStore } from './calibration';
 import { useDeviceStore } from './device';
 import { rangeMm, usePerformanceStore } from './performance';
 
@@ -353,6 +354,7 @@ const sleep = (ms: number) => new Promise<void>((r) => setTimeout(r, ms));
 export const useLiveStore = defineStore('live', () => {
   const device = useDeviceStore();
   const perf = usePerformanceStore();
+  const cal = useCalibrationStore();
 
   const data = emptyData();
   const focusId = ref<number | null>(null);
@@ -386,6 +388,9 @@ export const useLiveStore = defineStore('live', () => {
   let generation = 0;
   let rateCount = 0;
   let rateFrom = 0;
+  /** R7: start() called while calibration is finishing; cleared by stop(), disconnect, new connection, or when calibration leaves finishing. */
+  let pendingStart = false;
+  let pendingConn = -1;
 
   // Key check state that is not shown: went deeper than REST_ARM_MM since the key was last near 0, and is above PRESSED_MM.
   let armed = new Uint8Array(64);
@@ -805,12 +810,19 @@ export const useLiveStore = defineStore('live', () => {
   /** Start polling (no-op when running). Loads performance settings for the markers if needed. */
   function start(): void {
     if (running.value || !device.connected) return;
+    if (cal.phase === 'finishing') {
+      pendingStart = true;
+      pendingConn = device.connection;
+      lastError.value = null;
+      return;
+    }
     if (device.calibrationBusy()) {
       const msg = tr('device.calibrating');
       lastError.value = msg;
       useToast().show(msg, 'warn');
       return;
     }
+    pendingStart = false;
     running.value = true;
     lastError.value = null;
     noAnswer.value = false;
@@ -824,6 +836,7 @@ export const useLiveStore = defineStore('live', () => {
   }
 
   function stop(): void {
+    pendingStart = false;
     dropChain();
     uiPressed.clear();
     generation++;
@@ -924,6 +937,23 @@ export const useLiveStore = defineStore('live', () => {
     }
     return true;
   }
+
+  // Disconnect cancels any start waiting for calibration to finish (disconnect never bumps `connection`).
+  watch(() => device.connected, (on) => {
+    if (!on) pendingStart = false;
+  }, { flush: 'sync' });
+
+  // R7: start() called while calibration was finishing runs as soon as calibration reaches idle (if still connected on the same connection).
+  watch(() => cal.phase, (p) => {
+    if (!pendingStart) return;
+    if (p === 'idle') {
+      const same = device.connected && device.connection === pendingConn;
+      pendingStart = false;
+      if (same) start();
+    } else if (p !== 'finishing') {
+      pendingStart = false;
+    }
+  });
 
   // Another keyboard (or the demo) was connected: its travel, switch log, stash, focus and model state are not this one's.
   watch(() => device.connection, () => {

@@ -7,7 +7,7 @@
 // keys a saved session calibrated (`lastSaved`) and the lists the page shows are all read from the frames polled here.
 import { defineStore } from 'pinia';
 import { computed, ref, shallowRef, watch } from 'vue';
-import { BaseTransport, SAVE_GROUP, TransportTimeoutError } from '../protocol';
+import { BaseTransport, SAVE_GROUP, TransportTimeoutError, UnsafeCommandError, WriteNotAllowedError } from '../protocol';
 import type { Ae64Transport, AxisDataType } from '../protocol';
 import { useDeviceStore } from './device';
 import { DEFAULT_RANGE_MM, usePerformanceStore } from './performance';
@@ -22,6 +22,7 @@ import { calibrationFlagKey, clearCalibrationFlag, writeCalibrationFlag } from '
 import { holdWindowClose } from '../data/desktopClose';
 
 export type CalibrationPhase = 'idle' | 'starting' | 'running' | 'finishing';
+export type CalibrationErrorFrom = 'read' | 'refused' | 'session' | null;
 
 export interface CalibrationFrame {
   adc: number[];
@@ -66,8 +67,8 @@ export const useCalibrationStore = defineStore('calibration', () => {
   /** Latest matrices by PhysicalKey.id; replaced once per polled frame. */
   const frame = shallowRef<CalibrationFrame>(emptyFrame());
   const error = ref<string | null>(null);
-  /** `error` comes from reading the state on page open, not from a session. */
-  const readFailed = ref(false);
+  /** Where `error` came from (null when `error` is null): page read, refused start (`02 06 00` never sent), or session failure. */
+  const errorFrom = ref<CalibrationErrorFrom>(null);
   /** The session ended, but reading the keyboard afterwards failed (CAL-ALL S5 / G2). */
   const tailError = ref<string | null>(null);
   /** True once a real frame was read from the keyboard; before that `frame` is only a zeroed placeholder. */
@@ -82,6 +83,23 @@ export const useCalibrationStore = defineStore('calibration', () => {
 
   let generation = 0;
   let loopDone: Promise<void> = Promise.resolve();
+  /** Toast ids of lost-stop error toasts (page + W-12 connect toast); dismissed once any stop answers (R4b). */
+  const stopToastIds = new Set<number>();
+
+  function trackStopToast(id: number): void {
+    stopToastIds.add(id);
+  }
+
+  function dismissStopToasts(): void {
+    if (!stopToastIds.size) return;
+    const toast = useToast();
+    for (const id of stopToastIds) toast.dismiss(id);
+    stopToastIds.clear();
+  }
+
+  const settleStatus = (): void => {
+    frame.value = { ...frame.value, status: frame.value.status.map((s) => (s === 2 ? 1 : s)) };
+  };
 
   // A new connection (demo → real keyboard): the old frame and phase belong to another keyboard.
   watch(() => device.connection, () => {
@@ -90,9 +108,10 @@ export const useCalibrationStore = defineStore('calibration', () => {
     frame.value = emptyFrame();
     loaded.value = false;
     error.value = null;
-    readFailed.value = false;
+    errorFrom.value = null;
     tailError.value = null;
     stopFailed.value = false;
+    stopToastIds.clear();
     peakRoute.value = emptyPeak();
     lastSaved.value = null;
   }, { flush: 'sync' });
@@ -122,9 +141,10 @@ export const useCalibrationStore = defineStore('calibration', () => {
   /** A session is running, or the last one was saved (its numbers stay on screen to look back at). */
   const hasSession = computed(() => inSession.value || lastSaved.value !== null);
   const savedSet = computed(() => new Set(lastSaved.value ?? []));
-  /** Newly calibrated: the firmware's 2 while the session runs; after it was saved, the keys it saved. */
+  /** Newly calibrated: `lastSaved` as soon as it is set (also while finishing); otherwise the firmware's 2 in a session (R1). */
   function isNew(id: number): boolean {
-    return inSession.value ? frame.value.status[id] === 2 : savedSet.value.has(id);
+    if (lastSaved.value !== null) return savedSet.value.has(id);
+    return inSession.value && frame.value.status[id] === 2;
   }
   /** Last travel read per key: Finish reloads the performance store (its values are empty for a second or two), and a
    *  key of a shorter switch must not turn "too shallow" against the 3.31 mm default meanwhile. Same keyboard only. */
@@ -161,8 +181,8 @@ export const useCalibrationStore = defineStore('calibration', () => {
     const shallow = new Set(shallowIds.value);
     return pressedIds.value.filter((id) => !isNew(id) && !shallow.has(id));
   });
-  /** "Newly calibrated" of the session: counted live while it runs, the saved keys after. */
-  const sessionNewCount = computed(() => (inSession.value ? newCount.value : lastSaved.value?.length ?? 0));
+  /** "Newly calibrated" of the session: the saved keys as soon as `lastSaved` is set, else live count while in a session (R1). */
+  const sessionNewCount = computed(() => (lastSaved.value !== null ? lastSaved.value.length : inSession.value ? newCount.value : 0));
 
   /**
    * Uncached S3 start check: shared by `startRefusal` (reactive) and `start()` (live transport state before and after flush).
@@ -170,14 +190,13 @@ export const useCalibrationStore = defineStore('calibration', () => {
    */
   function computeStartRefusal(allowInFlightSync = false): string | null {
     // The keyboard may still be calibrating: "Try again" comes first (G7).
-    if (device.staleCalibration) return tr('calibration.leftStopFailed');
+    if (device.staleCalibration || stopFailed.value || device.calibrationLocked()) return tr('calibration.leftStopFailed');
     if (device.support !== 'generic') {
       return device.boardAllowed ? null : tr('calibration.readOnly');
     }
     void device.statsTick;
     void device.addressFailureTick;
     void device.exclusiveActive;
-    if (stopFailed.value || device.calibrationLocked()) return tr('calibration.leftStopFailed');
     const mkbw = useMkbwStore();
     // "View only" is a fact about the keyboard (E1–E4); everything else has a reason of its own (G8).
     const why = (): string => {
@@ -210,7 +229,7 @@ export const useCalibrationStore = defineStore('calibration', () => {
 
   /** Why a session may not start now, or null (CAL-ALL S3). An edit still being written is no reason: start() flushes it first. */
   const startRefusal = computed<string | null>(() => (
-    device.support === 'generic' && phase.value !== 'idle' ? null : computeStartRefusal(true)
+    phase.value !== 'idle' ? null : computeStartRefusal(true)
   ));
 
   const currentFlagKey = (): string | null => calibrationFlagKey(device.support, device.info, device.transport?.identity);
@@ -272,23 +291,35 @@ export const useCalibrationStore = defineStore('calibration', () => {
       frame.value = next;
       loaded.value = true;
       error.value = null;
-      readFailed.value = false;
+      errorFrom.value = null;
     } catch (err) {
       if (device.connection !== conn || device.transport !== t0) return;
-      readFailed.value = true;
+      errorFrom.value = 'read';
       error.value = isGeneric ? readErrorText(err) : (err instanceof Error ? err.message : String(err));
     }
   }
 
-  /** Best-effort 02 06 01 without committing; clears flag for `flagKey` and forgets generic caches when answered. */
+  /**
+   * Shared cleanup for every answered stop (R4b, R5): clears the flag for `flagKey`, and when this connection is still
+   * current clears `stopFailed` and `device.staleCalibration`, dismisses lost-stop error toasts, and forgets generic caches.
+   */
+  function noteStopAnswered(conn: number, t0: Ae64Transport, flagKey: string | null, isGeneric: boolean): void {
+    clearCalibrationFlag(flagKey);
+    if (device.connection !== conn || device.transport !== t0) return;
+    stopFailed.value = false;
+    device.staleCalibration = false;
+    dismissStopToasts();
+    if (isGeneric) device.forgetGenericPerfCaches();
+  }
+
+  /** Best-effort 02 06 01 without committing; runs shared answered-stop cleanup when answered. */
   async function tryStopFor(conn: number, t0: Ae64Transport, flagKey: string | null, isGeneric: boolean): Promise<boolean> {
     try {
       await device.withTransport(async (t) => {
         if (t !== t0) throw new Error(tr('error.notConnected'));
         await t.stopCalibration();
       });
-      clearCalibrationFlag(flagKey);
-      if (isGeneric && isSameConn(conn, t0)) device.forgetGenericPerfCaches();
+      noteStopAnswered(conn, t0, flagKey, isGeneric);
       return true;
     } catch {
       return false;
@@ -298,7 +329,7 @@ export const useCalibrationStore = defineStore('calibration', () => {
   /**
    * CAL-ALL S5 steps 3–4 / G2: after any answered generic stop, follow a moved profile (02 03 01),
    * await any facts read it started, and await perf.load(true) before phase returns to 'idle'.
-   * Errors here set `tailError` and never `stopFailed`.
+   * Errors here set `tailError` (finished sentence, first failure wins — R3) and never `stopFailed`.
    */
   async function settleGeneric(conn: number, t0: Ae64Transport): Promise<void> {
     if (!isSameConn(conn, t0)) return;
@@ -320,10 +351,10 @@ export const useCalibrationStore = defineStore('calibration', () => {
     if (!isSameConn(conn, t0)) return;
     await perf.load(true);
     if (!isSameConn(conn, t0)) return;
-    if (perf.loadError && !tailError.value) tailError.value = perf.loadError;
+    if (perf.loadError && !tailError.value) tailError.value = `${tr('perf.loadFailed')} ${perf.loadError}`;
   }
 
-  /** Holds `phase = 'finishing'` while running a generic stop (e.g. W-12 retry) followed by `settleGeneric` (G2). */
+  /** Holds `phase = 'finishing'` while running a generic stop (e.g. W-12 retry or idle pagehide) followed by `settleGeneric` (G2, R5). */
   async function runStopWithTail(conn: number, t0: Ae64Transport, doStop: () => Promise<boolean>): Promise<boolean> {
     if (phase.value !== 'idle' || !isSameConn(conn, t0)) return false;
     phase.value = 'finishing';
@@ -331,18 +362,26 @@ export const useCalibrationStore = defineStore('calibration', () => {
     try {
       const ok = await doStop();
       if (!isSameConn(conn, t0)) return ok;
-      if (ok) await settleGeneric(conn, t0);
+      if (ok) {
+        await settleGeneric(conn, t0);
+        if (isSameConn(conn, t0)) settleStatus();
+      }
       return ok;
     } finally {
       if (isSameConn(conn, t0)) phase.value = 'idle';
     }
   }
 
+  /** Idle, yet the keyboard may still be calibrating (no running session; only "Try again" or replug — R4d, R5). */
+  const stopOwed = computed(() =>
+    phase.value === 'idle' && (stopFailed.value || device.staleCalibration || device.calibrationLocked()),
+  );
+
   /**
    * The keyboard may be calibrating (a session, a failed stop, or a stop left over from the previous page): the desktop window
    * holds its close (reader A's point), and the Performance tabs stay locked.
    */
-  const holdsWindow = computed(() => phase.value !== 'idle' || stopFailed.value || device.staleCalibration || device.calibrationLocked());
+  const holdsWindow = computed(() => phase.value !== 'idle' || stopOwed.value);
   watch(holdsWindow, (on) => {
     if (typeof window === 'undefined') return;
     holdWindowClose(on || useFirmwareStore().active); // no-op on the web
@@ -351,20 +390,42 @@ export const useCalibrationStore = defineStore('calibration', () => {
   /** The desktop shell refused a window close while calibrating: say why (the firmware page asks for its own session). */
   function onCloseBlocked(): void {
     if (holdsWindow.value && !useFirmwareStore().active) {
-      useToast().show(tr('calibration.closeBlocked', { finish: tr('calibration.finish'), cancel: tr('calibration.cancel') }), 'warn');
+      const text = stopOwed.value || phase.value === 'idle'
+        ? tr('calibration.leftStopFailed')
+        : tr('calibration.closeBlocked', { finish: tr('calibration.finish'), cancel: tr('calibration.cancel') });
+      useToast().show(text, 'warn');
     }
   }
 
   /**
-   * `pagehide` (W-12): a last try at `02 06 01` while calibrating, nothing committed. It may not get out before the page is gone;
+   * `pagehide` (W-12, R5): a last try at `02 06 01` while calibrating, nothing committed. On generic, an idle owed stop
+   * still runs the tail so a surviving page keeps valid 04 01 facts. It may not get out before the page is gone;
    * the flag covers that (the next connection stops it).
    */
   function onPageHide(): void {
-    if (phase.value === 'running') void end(false);
-    else if (phase.value === 'starting' || (phase.value === 'idle' && device.calibrationLocked())) {
-      const t0 = device.transport;
-      if (!t0) return;
-      void tryStopFor(device.connection, t0, currentFlagKey(), device.support === 'generic');
+    if (phase.value === 'running') {
+      void end(false);
+      return;
+    }
+    const t0 = device.transport;
+    if (!t0) return;
+    const conn = device.connection;
+    const flagKey = currentFlagKey();
+    const isGeneric = device.support === 'generic';
+    if (phase.value === 'idle' && device.calibrationLocked()) {
+      if (isGeneric) {
+        void runStopWithTail(conn, t0, () => tryStopFor(conn, t0, flagKey, true));
+      } else {
+        void tryStopFor(conn, t0, flagKey, false).then((ok) => {
+          if (!ok || !isSameConn(conn, t0)) return;
+          settleStatus();
+          if (perf.loadedProfile !== null) void perf.load(true);
+        });
+      }
+      return;
+    }
+    if (phase.value === 'starting') {
+      void tryStopFor(conn, t0, flagKey, isGeneric);
     }
   }
 
@@ -386,6 +447,7 @@ export const useCalibrationStore = defineStore('calibration', () => {
       } catch (err) {
         if (err === CANCELLED || gen !== generation || !live()) return;
         error.value = isGeneric ? readErrorText(err) : (err instanceof Error ? err.message : String(err));
+        errorFrom.value = 'session';
         generation++;
         if (isGeneric) {
           phase.value = 'finishing';
@@ -394,12 +456,12 @@ export const useCalibrationStore = defineStore('calibration', () => {
         // Never leave the keyboard in calibration mode: best-effort stop, nothing committed.
         const ok = await tryStopFor(conn, t0, flagKey, isGeneric);
         if (!live()) return;
-        stopFailed.value = !ok;
+        if (!ok && t0.calibrationLocked) stopFailed.value = true;
         if (ok && isGeneric) {
-          lastSaved.value = null;
-          frame.value = { ...frame.value, status: frame.value.status.map((s) => (s === 2 ? 1 : s)) };
           await settleGeneric(conn, t0);
           if (!live()) return;
+          lastSaved.value = null;
+          settleStatus();
         }
         phase.value = 'idle';
         return;
@@ -412,22 +474,24 @@ export const useCalibrationStore = defineStore('calibration', () => {
   async function start(): Promise<void> {
     if (phase.value !== 'idle') return;
     const isGeneric = device.support === 'generic';
-    readFailed.value = false;
     const preRefusal = computeStartRefusal(true);
     if (preRefusal !== null) {
       error.value = preRefusal;
+      errorFrom.value = 'refused';
       return;
     }
     const conn = device.connection;
     const t0 = device.transport;
     if (!device.connected || !t0) {
       error.value = tr('error.notConnected');
+      errorFrom.value = 'refused';
       return;
     }
     const flagKey = currentFlagKey();
 
     phase.value = 'starting';
     error.value = null;
+    errorFrom.value = null;
     tailError.value = null;
     stopFailed.value = false;
     let sent = false;
@@ -438,6 +502,7 @@ export const useCalibrationStore = defineStore('calibration', () => {
       const postRefusal = computeStartRefusal(false);
       if (postRefusal !== null) {
         error.value = postRefusal;
+        errorFrom.value = 'refused';
         phase.value = 'idle';
         return;
       }
@@ -456,8 +521,9 @@ export const useCalibrationStore = defineStore('calibration', () => {
         }
       });
     } catch (err) {
-      // On generic, if start was refused before the frame left (lock stayed off), drop the flag we wrote.
-      if (isGeneric && sent && !t0.calibrationLocked) {
+      // Refused before the frame left: drop the flag we wrote. AE64 locks before it checks, so there the error tells.
+      const transportRefused = err instanceof WriteNotAllowedError || err instanceof UnsafeCommandError;
+      if (sent && (!t0.calibrationLocked || (!isGeneric && transportRefused))) {
         clearCalibrationFlag(flagKey);
         sent = false;
       }
@@ -465,13 +531,14 @@ export const useCalibrationStore = defineStore('calibration', () => {
       error.value = isGeneric
         ? (isReported(err) && err instanceof Error ? err.message : readErrorText(err))
         : (err instanceof Error ? err.message : String(err));
+      errorFrom.value = sent ? 'session' : 'refused';
       // The start reply may be lost while the keyboard did enter calibration: then try to stop. Not when `02 06 00` was never
-      // sent (the flush before it failed, W-14).
+      // sent (the flush before it failed, W-14, or refused before send, R2).
       if (sent) {
         if (isGeneric) phase.value = 'finishing';
         const ok = await tryStopFor(conn, t0, flagKey, isGeneric);
         if (!isSameConn(conn, t0)) return;
-        stopFailed.value = !ok;
+        if (!ok && t0.calibrationLocked) stopFailed.value = true;
         if (ok && isGeneric) {
           lastSaved.value = null;
           await settleGeneric(conn, t0);
@@ -485,7 +552,7 @@ export const useCalibrationStore = defineStore('calibration', () => {
     phase.value = 'running';
     peakRoute.value = emptyPeak();
     lastSaved.value = null;
-    frame.value = { ...frame.value, status: frame.value.status.map((s) => (s === 2 ? 1 : s)) };
+    settleStatus();
     const gen = ++generation;
     loopDone = poll(gen, conn, t0, flagKey, isGeneric);
   }
@@ -515,11 +582,10 @@ export const useCalibrationStore = defineStore('calibration', () => {
           if (t !== t0) throw new Error(tr('error.notConnected'));
           await t.stopCalibration();
           stopped = true;
-          clearCalibrationFlag(flagKey);
+          noteStopAnswered(conn, t0, flagKey, false);
           if (save) await t.commit(SAVE_GROUP.CALIBRATION);
         });
         if (!isSameConn(conn, t0)) return true;
-        stopFailed.value = false;
         // What this session saved, read before the 2 → 1 below (after it no key is 2). Only here: proof of a commit.
         const saved = save ? device.keys.filter((k) => frame.value.status[k.id] === 2).map((k) => k.id) : null;
         lastSaved.value = saved;
@@ -528,12 +594,13 @@ export const useCalibrationStore = defineStore('calibration', () => {
         // The calibrate flag lives in the performance record; reload so later writes preserve the new value.
         if (perf.loadedProfile !== null) void perf.load(true);
         // As the factory driver does: once the session ends, "newly calibrated" is just "calibrated".
-        frame.value = { ...frame.value, status: frame.value.status.map((s) => (s === 2 ? 1 : s)) };
+        settleStatus();
         return true;
       } catch (err) {
         if (!isSameConn(conn, t0)) return false;
         error.value = err instanceof Error ? err.message : String(err);
-        stopFailed.value = !stopped;
+        errorFrom.value = 'session';
+        stopFailed.value = !stopped && t0.calibrationLocked;
         return false;
       } finally {
         if (isSameConn(conn, t0)) phase.value = 'idle';
@@ -542,22 +609,22 @@ export const useCalibrationStore = defineStore('calibration', () => {
 
     // Generic path (CAL-ALL S5, G1, G2, S8): stop (no 02 02), post-stop matrix read on Finish, profile follow, perf.load(true).
     const wasNew = save ? new Set(device.keys.filter((k) => frame.value.status[k.id] === 2).map((k) => k.id)) : null;
+    let mapFrameAtIdle = false;
     try {
       try {
         await device.withTransport(async (t) => {
           if (t !== t0) throw new Error(tr('error.notConnected'));
           await t.stopCalibration();
-          clearCalibrationFlag(flagKey);
-          if (isSameConn(conn, t0)) device.forgetGenericPerfCaches();
+          noteStopAnswered(conn, t0, flagKey, true);
         });
       } catch (err) {
         if (!isSameConn(conn, t0)) return false;
         error.value = readErrorText(err);
-        stopFailed.value = true;
+        errorFrom.value = 'session';
+        if (t0.calibrationLocked) stopFailed.value = true;
         return false;
       }
       if (!isSameConn(conn, t0)) return true;
-      stopFailed.value = false;
 
       if (save) {
         try {
@@ -574,25 +641,28 @@ export const useCalibrationStore = defineStore('calibration', () => {
           frame.value = { ...post, status: post.status.map((s) => (s === 2 ? 1 : s)) };
         } catch (err) {
           if (!isSameConn(conn, t0)) return true;
-          tailError.value = readErrorText(err);
+          if (!tailError.value) tailError.value = tr('calibration.loadFailed', { error: readErrorText(err) });
           lastSaved.value = null;
-          frame.value = { ...frame.value, status: frame.value.status.map((s) => (s === 2 ? 1 : s)) };
+          mapFrameAtIdle = true;
         }
       } else {
         lastSaved.value = null;
-        frame.value = { ...frame.value, status: frame.value.status.map((s) => (s === 2 ? 1 : s)) };
+        mapFrameAtIdle = true;
       }
 
       await settleGeneric(conn, t0);
       return true;
     } finally {
-      if (isSameConn(conn, t0)) phase.value = 'idle';
+      if (isSameConn(conn, t0)) {
+        if (mapFrameAtIdle) settleStatus();
+        phase.value = 'idle';
+      }
     }
   }
 
-  /** "Try again" after a stop that got no answer (CAL-ALL S6 / G2). */
+  /** "Try again" after a stop that got no answer (CAL-ALL S6 / G2, R5). */
   async function retryStop(): Promise<boolean> {
-    if (!stopFailed.value) return true;
+    if (!stopFailed.value && !device.calibrationLocked()) return true;
     if (phase.value !== 'idle') return false;
     const conn = device.connection;
     const t0 = device.transport;
@@ -603,21 +673,28 @@ export const useCalibrationStore = defineStore('calibration', () => {
       phase.value = 'finishing';
       tailError.value = null;
     }
+    let mapFrameAtIdle = false;
     try {
-      const ok = await tryStopFor(conn, t0, flagKey, isGeneric);
+      const ok = t0.calibrationLocked
+        ? await tryStopFor(conn, t0, flagKey, isGeneric)
+        : (noteStopAnswered(conn, t0, flagKey, isGeneric), true);
       if (!isSameConn(conn, t0)) return ok;
       if (!ok) return false;
-      stopFailed.value = false;
       error.value = null;
-      frame.value = { ...frame.value, status: frame.value.status.map((s) => (s === 2 ? 1 : s)) };
+      errorFrom.value = null;
       if (isGeneric) {
+        mapFrameAtIdle = true;
         await settleGeneric(conn, t0);
-      } else if (perf.loadedProfile !== null) {
-        void perf.load(true);
+      } else {
+        settleStatus();
+        if (perf.loadedProfile !== null) void perf.load(true);
       }
       return true;
     } finally {
-      if (isGeneric && isSameConn(conn, t0)) phase.value = 'idle';
+      if (isGeneric && isSameConn(conn, t0)) {
+        if (mapFrameAtIdle) settleStatus();
+        phase.value = 'idle';
+      }
     }
   }
 
@@ -632,8 +709,8 @@ export const useCalibrationStore = defineStore('calibration', () => {
   }
 
   return {
-    phase, frame, error, readFailed, loaded, stopFailed, holdsWindow, onCloseBlocked, onPageHide, newCount, calibratedCount, uncalibratedCount, refresh, start, finish, cancel,
+    phase, frame, error, errorFrom, loaded, stopFailed, stopOwed, holdsWindow, onCloseBlocked, onPageHide, newCount, calibratedCount, uncalibratedCount, refresh, start, finish, cancel,
     peakRoute, lastSaved, hasSession, isNew, rangeUm, trustPeaks, peakTrusted, pressedIds, shallowIds, waitIds, sessionNewCount,
-    startRefusal, total, tailError, retryStop, runStopWithTail,
+    startRefusal, total, tailError, retryStop, runStopWithTail, noteStopAnswered, trackStopToast,
   };
 });

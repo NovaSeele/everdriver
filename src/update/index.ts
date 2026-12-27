@@ -1,5 +1,6 @@
 import { defineStore } from 'pinia';
 import { computed, ref } from 'vue';
+import { useCalibrationStore } from '../stores/calibration';
 import { useDeviceStore } from '../stores/device';
 import { useSyncStore } from '../stores/sync';
 import { t as tr } from '../i18n/vi';
@@ -110,7 +111,10 @@ export const useUpdateStore = defineStore('update', () => {
   function busyNow(): string | null {
     const kind = keyboardBusyKind();
     if (kind === 'firmware') return tr('update.busyFirmware');
-    if (kind === 'calibration') return tr('update.busyCalibration');
+    if (kind === 'calibration') {
+      const cal = useCalibrationStore();
+      return tr(cal.stopOwed || cal.phase === 'idle' ? 'calibration.leftStopFailed' : 'update.busyCalibration');
+    }
     if (kind === 'write' || useSyncStore().held) return tr('update.busyWrite');
     return null;
   }

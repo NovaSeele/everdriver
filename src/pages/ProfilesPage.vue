@@ -109,7 +109,7 @@ const profiles = computed<CompareProfile[]>(() => names.value.map((name, i) => (
 
 // ----- switching and renaming (§3.3–§3.5)
 /** Same rule as the sidebar's ProfileSelect: no other write while the keyboard calibrates. */
-const calibrating = computed(() => calibration.phase !== 'idle' || device.calibrationLocked());
+const calibrating = computed(() => calibration.holdsWindow);
 const switching = ref<number | null>(null);
 const boardBusy = computed(() => ops.phase !== 'idle' || flow.isWorking);
 /** No switch (≈ 70 commands) queued behind a 64-key read, nothing during calibration, backup/restore or another switch. */
@@ -146,7 +146,7 @@ async function use(i: number) {
         <MkbwPageLine kind="profileSelect" class="wall-plate" />
         <p v-if="calibrating" class="pfs__lock" role="status">
           <IconLock :size="15" stroke-width="1.75" aria-hidden="true" />
-          <span>{{ t('pf.locked') }}</span>
+          <span>{{ t(calibration.stopOwed ? 'calibration.leftStopFailed' : 'pf.locked') }}</span>
         </p>
         <Card v-if="profilesUnknown" data-testid="profiles-unknown">
           <p class="pfs__unknown">{{ t('ov.statProfile') }}: {{ t('mkb.common.unknown') }}</p>
