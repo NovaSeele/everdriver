@@ -64,6 +64,8 @@ export const useCalibrationStore = defineStore('calibration', () => {
   /** Latest matrices by PhysicalKey.id; replaced once per polled frame. */
   const frame = shallowRef<CalibrationFrame>(emptyFrame());
   const error = ref<string | null>(null);
+  /** `error` comes from reading the state on page open, not from a session. */
+  const readFailed = ref(false);
   /** The session ended, but reading the keyboard afterwards failed (CAL-ALL S5 / G2). */
   const tailError = ref<string | null>(null);
   /** True once a real frame was read from the keyboard; before that `frame` is only a zeroed placeholder. */
@@ -86,6 +88,7 @@ export const useCalibrationStore = defineStore('calibration', () => {
     frame.value = emptyFrame();
     loaded.value = false;
     error.value = null;
+    readFailed.value = false;
     tailError.value = null;
     stopFailed.value = false;
     peakRoute.value = emptyPeak();
@@ -262,8 +265,10 @@ export const useCalibrationStore = defineStore('calibration', () => {
       frame.value = next;
       loaded.value = true;
       error.value = null;
+      readFailed.value = false;
     } catch (err) {
       if (device.connection !== conn || device.transport !== t0) return;
+      readFailed.value = true;
       error.value = isGeneric ? readErrorText(err) : (err instanceof Error ? err.message : String(err));
     }
   }
@@ -400,6 +405,7 @@ export const useCalibrationStore = defineStore('calibration', () => {
   async function start(): Promise<void> {
     if (phase.value !== 'idle') return;
     const isGeneric = device.support === 'generic';
+    readFailed.value = false;
     const preRefusal = computeStartRefusal(true);
     if (preRefusal !== null) {
       error.value = preRefusal;
@@ -619,7 +625,7 @@ export const useCalibrationStore = defineStore('calibration', () => {
   }
 
   return {
-    phase, frame, error, loaded, stopFailed, holdsWindow, onCloseBlocked, onPageHide, newCount, calibratedCount, uncalibratedCount, refresh, start, finish, cancel,
+    phase, frame, error, readFailed, loaded, stopFailed, holdsWindow, onCloseBlocked, onPageHide, newCount, calibratedCount, uncalibratedCount, refresh, start, finish, cancel,
     peakRoute, lastSaved, hasSession, isNew, rangeUm, trustPeaks, peakTrusted, pressedIds, shallowIds, waitIds, sessionNewCount,
     startRefusal, total, tailError, retryStop, runStopWithTail,
   };

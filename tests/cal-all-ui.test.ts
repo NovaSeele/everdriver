@@ -311,6 +311,38 @@ describe('U3: Counters, progress text and bar divide by real key count (61, 81, 
 // ================================================================== 4. stopFailed retry button, staleCalibration dedupe, tailError, odd statuses
 
 describe('stopFailed retry button, tailError warning, and U5 odd statuses', () => {
+  it.each(['ae64', 'g60'] as const)('%s: a failed read of the state never says that a calibration failed or was stopped', async (board) => {
+    const device = useDeviceStore();
+    if (board === 'ae64') await device.connectDemo('max');
+    else await device.connectGenericMock('g60', { latencyMs: 0 });
+    const cal = useCalibrationStore();
+    const read = vi.spyOn(device.transport!, 'getAxisData').mockRejectedValue(new Error('no answer'));
+
+    const router = makeRouter();
+    await router.push('/performance?tab=calibration');
+    const w = mount(CalibrationView, { global: { plugins: [router, pinia] }, attachTo: document.body });
+    mounted.push(w);
+    await vi.waitFor(() => expect(cal.error).not.toBeNull());
+    await flushPromises();
+
+    const failedHead = t('calibration.failed', { error: '' }).trim();
+    const readText = () => t('calibration.loadFailed', { error: cal.error! });
+    // Nothing read yet: said once, on the card's first line.
+    expect(w.text().split(readText())).toHaveLength(2);
+    expect(w.text()).not.toContain(failedHead);
+    expect(w.text()).not.toContain(t('calibration.stoppedNotSaved'));
+
+    // Read once, then a later read fails: the same, in the notes.
+    read.mockRestore();
+    await cal.refresh();
+    expect([cal.loaded, cal.error]).toEqual([true, null]);
+    vi.spyOn(device.transport!, 'getAxisData').mockRejectedValue(new Error('no answer'));
+    await cal.refresh();
+    await flushPromises();
+    expect(w.find('.ses__notes .alert').text()).toBe(readText());
+    expect(w.text()).not.toContain(t('calibration.stoppedNotSaved'));
+  });
+
   it.each(['ae64', 'g60'] as const)('%s: stopFailed shows calibration.leftRetry button; failure keeps message, success shows leftStoppedRetry; hidden when staleCalibration is on', async (board) => {
     const device = useDeviceStore();
     if (board === 'ae64') await device.connectDemo('max');

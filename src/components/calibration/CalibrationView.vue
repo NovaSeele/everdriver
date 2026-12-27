@@ -155,6 +155,8 @@ const progress = computed(() => (running.value ? cal.newCount : shownCalibratedC
 const barScale = computed(() => (cal.loaded && cal.total > 0 ? Math.min(1, progress.value / cal.total) : 0));
 /** Failure text for a session that ended badly: says whether the keyboard may still be calibrating. */
 const sessionError = computed(() => {
+  // Reading the state failed: no session ran, so say only that (the card's first line says it while nothing was read yet).
+  if (cal.readFailed && !cal.stopFailed) return cal.loaded && cal.error ? t('calibration.loadFailed', { error: cal.error }) : null;
   if (cal.error) return `${t('calibration.failed', { error: cal.error })} ${cal.stopFailed ? t('calibration.stopFailed') : t('calibration.stoppedNotSaved')}`;
   return cal.stopFailed ? t('calibration.stopFailed') : null;
 });
