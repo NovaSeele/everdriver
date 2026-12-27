@@ -196,20 +196,20 @@ describe('B2: every refusal reason with 0 HID frames', () => {
       return () => { cal.phase = 'idle'; };
     });
 
-    await assertRefusedZeroFrames('calibrating', () => {
+    await assertRefusedZeroFrames('stopOwed', () => {
       const cal = useCalibrationStore();
       cal.stopFailed = true;
       return () => { cal.stopFailed = false; };
     });
 
-    await assertRefusedZeroFrames('calibrating', () => {
+    await assertRefusedZeroFrames('stopOwed', () => {
       device.staleCalibration = true;
       return () => { device.staleCalibration = false; };
     });
 
-    await assertRefusedZeroFrames('calibrating', () => {
-      const spy = vi.spyOn(device, 'calibrationLocked').mockReturnValue(true);
-      return () => { spy.mockRestore(); };
+    await assertRefusedZeroFrames('stopOwed', () => {
+      device.transport!.lockCalibration();
+      return () => { (device.transport as unknown as { setCalibrationLock(on: boolean): void }).setCalibrationLock(false); };
     });
 
     await assertRefusedZeroFrames('firmware', () => {

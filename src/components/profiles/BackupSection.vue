@@ -23,7 +23,7 @@ const keptLabelPrefix = useId();
 
 const visible = computed(() => device.support === 'ae64' || device.support === 'ae64-unlisted');
 const readOnly = computed(() => device.support !== 'ae64' || !device.boardAllowed);
-const calibrating = computed(() => calibration.phase !== 'idle' || device.calibrationLocked());
+const calibrating = computed(() => calibration.holdsWindow);
 const disabled = computed(() => readOnly.value || calibrating.value || flow.isWorking);
 
 const keptCopies = computed(() => {

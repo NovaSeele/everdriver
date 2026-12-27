@@ -7,7 +7,7 @@
 // keys a saved session calibrated (`lastSaved`) and the lists the page shows are all read from the frames polled here.
 import { defineStore } from 'pinia';
 import { computed, ref, shallowRef, watch } from 'vue';
-import { BaseTransport, SAVE_GROUP, TransportTimeoutError, UnsafeCommandError, WriteNotAllowedError } from '../protocol';
+import { BaseTransport, SAVE_GROUP, TransportTimeoutError } from '../protocol';
 import type { Ae64Transport, AxisDataType } from '../protocol';
 import { useDeviceStore } from './device';
 import { DEFAULT_RANGE_MM, usePerformanceStore } from './performance';
@@ -519,9 +519,8 @@ export const useCalibrationStore = defineStore('calibration', () => {
         }
       });
     } catch (err) {
-      // Refused before the frame left: drop the flag we wrote. AE64 locks before it checks, so there the error tells.
-      const transportRefused = err instanceof WriteNotAllowedError || err instanceof UnsafeCommandError;
-      if (sent && (!t0.calibrationLocked || (!isGeneric && transportRefused))) {
+      // Refused before the frame left (the lock is off again): drop the flag we wrote.
+      if (sent && !t0.calibrationLocked) {
         clearCalibrationFlag(flagKey);
         sent = false;
       }

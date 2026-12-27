@@ -20,7 +20,7 @@ function mkbwRestoreRunning(device: ReturnType<typeof useDeviceStore>): boolean 
 }
 
 /**
- * Why the page must not reload or exit now, or null; read fresh every time (`device.calibrationLocked()` is not reactive).
+ * Why the page must not reload or exit now, or null; read fresh at the click.
  * Writes through sync are waited for by `sync.flush()`; these go straight to the keyboard and `sync.flush()` does not
  * see them: a polling-rate change (and the USB restart after it), a config restore, gamepad writes and its USB restart,
  * a profile switch, and on other keyboards every MKB-W backup read, write batch and restore (DESIGN MKB v6.48f F2).

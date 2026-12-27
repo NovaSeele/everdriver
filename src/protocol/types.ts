@@ -127,6 +127,8 @@ export interface Ae64Transport {
   onPacketRaw(cb: (dir: 'out' | 'in', bytes: Uint8Array, note?: string) => void): () => void;
   /** True from "start calibration" until "stop calibration" was acknowledged; writes are refused meanwhile. */
   readonly calibrationLocked: boolean;
+  /** Called each time `calibrationLocked` changes. */
+  onCalibrationLock(cb: () => void): () => void;
   close(): Promise<void>;
   raw(payload: number[], timeoutMs?: number): Promise<Bytes>; // diagnostics only
 

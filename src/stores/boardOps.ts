@@ -37,6 +37,7 @@ export type BoardOpsRefuseReason =
   | 'generic'
   | 'readOnly'
   | 'calibrating'
+  | 'stopOwed'
   | 'firmware'
   | 'polling'
   | 'gamepadUsb'
@@ -220,11 +221,7 @@ export const useBoardOpsStore = defineStore('boardOps', () => {
       const fw = useFirmwareStore();
       if (fw.active || fw.axRestoring) return 'firmware';
     }
-    if (device.staleCalibration || device.calibrationLocked()) return 'calibrating';
-    if (storeExists('calibration')) {
-      const cal = useCalibrationStore();
-      if (cal.phase !== 'idle' || cal.stopFailed) return 'calibrating';
-    }
+    if (device.calibrationBusy()) return useCalibrationStore().stopOwed ? 'stopOwed' : 'calibrating';
     if (storeExists('settings')) {
       const st = useSettingsStore();
       if (st.pollingState === 'applying' || st.pollingState === 'reconnecting') return 'polling';

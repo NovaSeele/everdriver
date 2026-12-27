@@ -654,6 +654,7 @@ export abstract class BaseTransport implements Ae64Transport {
 
   private queue: Promise<unknown> = Promise.resolve();
   private readonly disconnectListeners = new Set<() => void>();
+  private readonly calibrationLockListeners = new Set<() => void>();
   private readonly packetListeners = new Set<RawPacketListener>();
 
   /** Send one frame and resolve with the reply whose bytes 0–1 match; reject with TransportTimeoutError on timeout. */
@@ -783,7 +784,7 @@ export abstract class BaseTransport implements Ae64Transport {
       }
       if (isGenericCal && calOp === 'start') {
         // Lock and drop 04 01 facts right before sending: a lost reply may still have entered calibration (P5).
-        this.calibrationLock = true;
+        this.setCalibrationLock(true);
         this.#facts.perf.clear();
         this.disarmSwitchTarget();
       }
@@ -805,7 +806,7 @@ export abstract class BaseTransport implements Ae64Transport {
       this.log('in', reply);
       if (isGenericCal && calOp === 'stop') {
         // Answered stop clears lock and drops 04 01 facts so later writes require a fresh 04 01 read (P5).
-        this.calibrationLock = false;
+        this.setCalibrationLock(false);
         this.#facts.perf.clear();
         this.disarmSwitchTarget();
       }
@@ -1017,8 +1018,15 @@ export abstract class BaseTransport implements Ae64Transport {
       return;
     }
     // Locked before sending: if the reply is lost the keyboard may still have entered calibration.
-    this.calibrationLock = true;
-    await this.write([FAMILY.GLOBAL, 0x06, 0x00]);
+    const was = this.calibrationLock;
+    this.setCalibrationLock(true);
+    try {
+      await this.write([FAMILY.GLOBAL, 0x06, 0x00]);
+    } catch (err) {
+      // These two are thrown before the frame leaves: nothing was started. Any other error keeps the lock.
+      if (err instanceof WriteNotAllowedError || err instanceof UnsafeCommandError) this.setCalibrationLock(was);
+      throw err;
+    }
   }
 
   /** Stays locked if this fails: the keyboard may still be calibrating (reconnecting clears it). */
@@ -1028,7 +1036,7 @@ export abstract class BaseTransport implements Ae64Transport {
       return;
     }
     await this.write([FAMILY.GLOBAL, 0x06, 0x01]);
-    this.calibrationLock = false;
+    this.setCalibrationLock(false);
   }
 
   get calibrationLocked(): boolean {
@@ -1040,7 +1048,18 @@ export abstract class BaseTransport implements Ae64Transport {
    * answered, as after `02 06 00`. Sends nothing.
    */
   lockCalibration(): void {
-    this.calibrationLock = true;
+    this.setCalibrationLock(true);
+  }
+
+  private setCalibrationLock(on: boolean): void {
+    if (this.calibrationLock === on) return;
+    this.calibrationLock = on;
+    for (const cb of this.calibrationLockListeners) cb();
+  }
+
+  onCalibrationLock(cb: () => void): () => void {
+    this.calibrationLockListeners.add(cb);
+    return () => this.calibrationLockListeners.delete(cb);
   }
 
   /** Read-only `02 07 00` switch list probe. Missing echo or short reply resolves as `unknown` (never throws or marks addressFailures). */

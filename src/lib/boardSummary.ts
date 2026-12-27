@@ -277,6 +277,7 @@ export function refuseReasonKey(reason: BoardOpsRefuseReason): MessageKey {
     case 'readOnly':
     case 'generic': return 'bk.readOnly';
     case 'calibrating': return 'device.calibrating';
+    case 'stopOwed': return 'calibration.leftStopFailedShort';
     case 'firmware':
     case 'polling':
     case 'gamepadUsb':

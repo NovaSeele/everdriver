@@ -40,7 +40,7 @@ const showRight = computed(() => {
   return s.writesActive || s.writesEnabled || s.boardStop !== null || s.sessionStop !== null || s.journalPaused;
 });
 const calibration = useCalibrationStore();
-const calibrating = computed(() => calibration.phase !== 'idle' || device.calibrationLocked());
+const calibrating = computed(() => calibration.holdsWindow);
 const boardOpsBusy = computed(() => isBoardOpsRunning());
 const firmware = useFirmwareStore();
 /** A firmware session or rescue mode (DESIGN FW §3.4): the pill says so (warn colours), undo / redo are off. */

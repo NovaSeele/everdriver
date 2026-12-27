@@ -106,7 +106,7 @@ export const useUpdateStore = defineStore('update', () => {
   let pendingRelease: DesktopRelease | null = null;
   let applyInFlight = false;
 
-  /** Checked fresh (the computed may cache device.calibrationLocked(), which is not reactive). */
+  /** Checked fresh at the click. */
   function busyNow(): string | null {
     const kind = keyboardBusyKind();
     if (kind === 'firmware') return tr('update.busyFirmware');

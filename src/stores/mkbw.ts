@@ -3022,7 +3022,7 @@ export const useMkbwStore = defineStore('mkbw', () => {
   /** Manual re-backup ("Sao lưu lại", §14.5 item 3, v6.44 (R-a), v6.44b V44-6, v6.45 C4C-R1): replaces the active profile's baseline. */
   function rebackupProfile(opts: { now?: Date } = {}): Promise<MkbwBackupExport> {
     if (isCalibrating()) {
-      const m = msg('device.calibrating');
+      const m = msg(device.calibratingKey());
       const text = formatMessage(m);
       useToast().show(text, 'error');
       return Promise.reject(new ReportedError(text, m));
@@ -4818,7 +4818,7 @@ export const useMkbwStore = defineStore('mkbw', () => {
    */
   function keepCurrentValues(): Promise<{ ok: boolean; reason?: string }> {
     if (isCalibrating()) {
-      const res = keepFail(msg('device.calibrating'));
+      const res = keepFail(msg(device.calibratingKey()));
       useToast().show(res.reason, 'error');
       return Promise.resolve(res);
     }
@@ -6627,7 +6627,7 @@ export const useMkbwStore = defineStore('mkbw', () => {
    */
   async function runRestore(req: RestoreRequest): Promise<RestoreResult> {
     if (isCalibrating()) {
-      const res = restoreResultOf(false, msg('device.calibrating'));
+      const res = restoreResultOf(false, msg(device.calibratingKey()));
       useToast().show(res.message, 'error');
       return res;
     }

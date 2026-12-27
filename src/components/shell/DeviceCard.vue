@@ -17,7 +17,7 @@ const props = defineProps<{ compact?: boolean }>();
 
 const device = useDeviceStore();
 const calibration = useCalibrationStore();
-const calibrating = computed(() => calibration.phase !== 'idle' || device.calibrationLocked());
+const calibrating = computed(() => calibration.holdsWindow);
 const firmware = useFirmwareStore();
 // Calibrating, or a firmware session / rescue mode (DESIGN FW §3.4): no change of keyboard, model or connection.
 const locked = computed(() => calibrating.value || firmware.active);

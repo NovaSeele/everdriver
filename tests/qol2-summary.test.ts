@@ -197,6 +197,7 @@ describe('boardSummary: error / refusal / results-table mapping', () => {
     expect(refuseReasonKey('readOnly')).toBe('bk.readOnly');
     expect(refuseReasonKey('generic')).toBe('bk.readOnly');
     expect(refuseReasonKey('calibrating')).toBe('device.calibrating');
+    expect(refuseReasonKey('stopOwed')).toBe('calibration.leftStopFailedShort');
     expect(refuseReasonKey('firmware')).toBe('bk.busy');
     expect(refuseReasonKey('polling')).toBe('bk.busy');
     expect(refuseReasonKey('gamepadUsb')).toBe('bk.busy');

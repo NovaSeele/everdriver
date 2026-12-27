@@ -192,6 +192,8 @@ export const useDeviceStore = defineStore('device', () => {
   /** Bumped whenever `t.addressFailures` grows on a generic connection so MKB-W re-checks WR10/WR1b immediately (DESIGN §14.7 S2F-1). */
   const addressFailureTick = ref(0);
   let lastAddressFailureCount = 0;
+  /** Bumped when the transport's calibration lock changes: the lock itself is a plain field. */
+  const calibrationLockTick = ref(0);
   /** > 0 while an exclusive job runs; pollers (live travel, LED preview) pause while true. */
   const exclusiveCount = ref(0);
   const exclusiveActive = computed(() => exclusiveCount.value > 0);
@@ -410,8 +412,9 @@ export const useDeviceStore = defineStore('device', () => {
     }
   }
 
-  /** True while the keyboard is (or may still be) in calibration mode: only "stop calibration" may be written. */
+  /** True while the keyboard is (or may still be) in calibration mode: only "stop calibration" may be written. Reactive. */
   function calibrationLocked(): boolean {
+    void calibrationLockTick.value;
     return transport.value?.calibrationLocked ?? false;
   }
 
@@ -423,9 +426,10 @@ export const useDeviceStore = defineStore('device', () => {
 
   /** Why nothing may be written while `calibrationBusy()`: finish the session, or, with none left, the short text (the full one
    *  would replace the toast that carries "Try again": same text, same toast). */
-  function calibratingText(): string {
-    return tr(useCalibrationStore().stopOwed ? 'calibration.leftStopFailedShort' : 'device.calibrating');
+  function calibratingKey() {
+    return useCalibrationStore().stopOwed ? 'calibration.leftStopFailedShort' as const : 'device.calibrating' as const;
   }
+  const calibratingText = (): string => tr(calibratingKey());
 
   /** CAL-ALL G1: forget generic `04 01` caches outside Lock 2 without instantiating stores on AE64. */
   function forgetGenericPerfCaches(): void {
@@ -814,7 +818,7 @@ export const useDeviceStore = defineStore('device', () => {
     demo.value = isDemo;
     if (!isDemo) demoSeed.value = null;
     clearPackets();
-    detach = [t.onDisconnect(handleDisconnect), t.onPacketRaw(handlePacket)];
+    detach = [t.onDisconnect(handleDisconnect), t.onPacketRaw(handlePacket), t.onCalibrationLock(() => { calibrationLockTick.value++; })];
     latencyTimer = setInterval(() => {
       if (transport.value !== t) return;
       latencyMs.value = t.stats.lastLatencyMs;
@@ -1657,7 +1661,7 @@ export const useDeviceStore = defineStore('device', () => {
     transport, status, error, info, version, features, support, rows, refusal, unknown, switchList, switchKind, boardAllowed, demo, otherTab, retryOtherTab, staleCalibration, retryLeftCalibration, demoSeed, keys, profileCount, activeProfile,
     keyboardMode, modeReads,
     profileNames, rtPrecision, layer0, layer0Unread, setLayer0, noteLayer0Key, latencyMs, connection, packetSeq, statsTick, addressFailureTick, exclusiveActive, connected, hidAvailable, model, modelName, displayName, packetEntries, activeProfileName,
-    legend, canWrite, withTransport, calibrationLocked, calibrationBusy, calibratingText, forgetGenericPerfCaches, watchPackets, onProfileChanged, readLayer0, refreshLayer0, connect, connectDemo, connectGenericMock,
+    legend, canWrite, withTransport, calibrationLocked, calibrationBusy, calibratingKey, calibratingText, forgetGenericPerfCaches, watchPackets, onProfileChanged, readLayer0, refreshLayer0, connect, connectDemo, connectGenericMock,
     tryAutoReconnect, disconnect, changeKeyboard, leaveForMaker, switchDemoModel, switchProfile, renameProfile, holdExclusive, adoptFromFirmware,
     profileChangedOnKeyboard, followRestoredProfile, refreshAfterBoardRun, checkKeyboardProfile,
     forgetKeyboardMode, noteKeyboardMode, noteModeReadMiss, followKeyboardMode,

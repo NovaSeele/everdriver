@@ -24,7 +24,7 @@ const calibration = useCalibrationStore();
 const firmware = useFirmwareStore();
 const toast = useToast();
 const route = useRoute();
-const calibrating = computed(() => calibration.phase !== 'idle' || device.calibrationLocked());
+const calibrating = computed(() => calibration.holdsWindow);
 const boardOpsBusy = computed(() => isBoardOpsRunning());
 const sync = useSyncStore();
 /** Another exclusive job (backup, restore, a gamepad write, …) talks to the keyboard; the write queue's own batch does not count (it ends in a moment, and a switch waits for it). */
