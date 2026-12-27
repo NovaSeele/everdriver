@@ -11,6 +11,7 @@ import { RouterView, createMemoryHistory, createRouter } from 'vue-router';
 import type { Router } from 'vue-router';
 import CalibrationView from '../src/components/calibration/CalibrationView.vue';
 import TestTab from '../src/components/live/TestTab.vue';
+import Toast from '../src/components/ui/Toast.vue';
 import GamepadPage from '../src/pages/GamepadPage.vue';
 import ProfilesPage from '../src/pages/ProfilesPage.vue';
 import { useToast } from '../src/components/ui/toast';
@@ -923,17 +924,24 @@ describe('R7: live.start() during calibration finishing waits for idle and start
     // 2. live.stop() cancels the wish
     clearToasts();
     cal.phase = 'finishing';
+    await nextTick();
     live.start();
+    expect(live.running).toBe(false);
     live.stop();
     cal.phase = 'idle';
+    await nextTick();
+    await nextTick();
     await flushPromises();
     expect(live.running).toBe(false);
     expect(toasts()).toEqual([]);
 
     // 3. Disconnect cancels the wish
     cal.phase = 'finishing';
+    await nextTick();
     live.start();
+    expect(live.running).toBe(false);
     await device.disconnect({ flush: false });
+    await nextTick();
     await flushPromises();
     expect(cal.phase).toBe('idle');
     expect(live.running).toBe(false);
@@ -941,10 +949,266 @@ describe('R7: live.start() during calibration finishing waits for idle and start
     // 4. New connection cancels the wish
     await device.connectDemo('max');
     cal.phase = 'finishing';
+    await nextTick();
     live.start();
+    expect(live.running).toBe(false);
     await device.connectDemo('pro');
+    await nextTick();
     await flushPromises();
     expect(cal.phase).toBe('idle');
     expect(live.running).toBe(false);
+  });
+});
+
+// ================================================================== G-CAL-9..15
+
+describe('G-CAL-9..15: review gap closures', () => {
+  it('G-CAL-9: a late stop answer from an old connection leaves the new connection stopFailed, staleCalibration and stop toast alone', async () => {
+    // 1. New connection has stopFailed + tracked stop toast from showStopOwed()
+    const first = await connectGeneric('g60', { serial: '111111111111111111111111' });
+    await first.cal.start();
+    const origStop1 = first.mock.stopCalibration.bind(first.mock);
+    let releaseStop1!: () => void;
+    vi.spyOn(first.mock, 'stopCalibration').mockImplementationOnce(async () => {
+      await origStop1();
+      await new Promise<void>((r) => { releaseStop1 = r; });
+    });
+    const cancel1 = first.cal.cancel();
+    await until(() => typeof releaseStop1 === 'function');
+
+    const second = await connectGeneric('g75', { serial: '222222222222222222222222', calTimeout: 'stop' });
+    await second.cal.start();
+    expect(second.cal.phase).toBe('running');
+    expect(await second.cal.cancel()).toBe(false);
+    clearToasts();
+    second.cal.showStopOwed();
+    expect(second.cal.stopFailed).toBe(true);
+    expect(toasts().some((x) => x.text === t('calibration.leftStopFailed'))).toBe(true);
+
+    releaseStop1();
+    await cancel1;
+    await flushPromises();
+
+    expect(second.cal.stopFailed).toBe(true);
+    expect(second.cal.stopOwed).toBe(true);
+    expect(toasts().some((x) => x.text === t('calibration.leftStopFailed'))).toBe(true);
+    expect(await second.cal.retryStop()).toBe(true);
+
+    // 2. New connection has staleCalibration + tracked W-12 connect toast
+    const third = await connectGeneric('g60', { serial: '111111111111111111111111' });
+    await third.cal.start();
+    const origStop3 = third.mock.stopCalibration.bind(third.mock);
+    let releaseStop3!: () => void;
+    vi.spyOn(third.mock, 'stopCalibration').mockImplementationOnce(async () => {
+      await origStop3();
+      await new Promise<void>((r) => { releaseStop3 = r; });
+    });
+    const cancel3 = third.cal.cancel();
+    await until(() => typeof releaseStop3 === 'function');
+
+    const seed = createGenericMock('g75', { latencyMs: 0, quirks: { serial: '333333333333333333333333' } });
+    const info = await seed.getDeviceInfo();
+    await seed.getProtocolVersion();
+    seed.setSupport('generic');
+    seed.grantGenericWrites(['perf']);
+    await seed.startCalibration();
+    writeCalibrationFlag(calibrationFlagKey('generic', info, seed.identity)!);
+
+    const mock4 = seed.reconnect({ latencyMs: 0, quirks: { serial: '333333333333333333333333', calTimeout: 'stop' } });
+    const device = useDeviceStore();
+    const mkbw = useMkbwStore();
+    clearToasts();
+    await (device as unknown as { adoptFromFirmware(t: GenericMockTransport, isDemo: boolean): Promise<void> }).adoptFromFirmware(mock4, true);
+    await waitForAutoWrites(mkbw);
+
+    expect(device.staleCalibration).toBe(true);
+    expect(toasts().some((x) => x.kind === 'error' && x.text === t('calibration.leftStopFailed'))).toBe(true);
+
+    releaseStop3();
+    await cancel3;
+    await flushPromises();
+
+    expect(device.staleCalibration).toBe(true);
+    expect(third.cal.stopOwed).toBe(true);
+    expect(toasts().some((x) => x.kind === 'error' && x.text === t('calibration.leftStopFailed'))).toBe(true);
+  });
+
+  it('G-CAL-10: showStopOwed() retry button brings the toast back when the retry fails, then removes it once answered', async () => {
+    const { device, mock, cal } = await connectGeneric('g60', { calTimeout: 'stop' });
+    await cal.start();
+    expect(await cal.cancel()).toBe(false);
+    expect(cal.stopOwed).toBe(true);
+
+    const w = mount(Toast, { global: { plugins: [pinia] }, attachTo: document.body });
+    mounted.push(w);
+    clearToasts();
+    cal.showStopOwed();
+    await nextTick();
+
+    expect(w.find('.toast__act').exists()).toBe(true);
+    expect(w.find('.toast__act').text()).toBe(t('calibration.leftRetry'));
+
+    let stopCalls = 0;
+    const origStop = mock.stopCalibration.bind(mock);
+    vi.spyOn(mock, 'stopCalibration').mockImplementation(async () => {
+      stopCalls++;
+      if (stopCalls === 1) throw new Error('timeout');
+      return origStop();
+    });
+
+    // First click: retry stop fails too -> toast with the retry button comes back
+    await w.find('.toast__act').trigger('click');
+    await until(() => stopCalls === 1 && cal.phase === 'idle');
+    await flushPromises();
+    await nextTick();
+
+    expect(cal.stopOwed).toBe(true);
+    const back = toasts().find((x) => x.text === t('calibration.leftStopFailed'));
+    expect(back?.action?.label).toBe(t('calibration.leftRetry'));
+    expect(w.find('.toast__act').exists()).toBe(true);
+    expect(w.find('.toast__act').text()).toBe(t('calibration.leftRetry'));
+
+    // Second click: stop answers -> toast is removed and success toast appears
+    await w.find('.toast__act').trigger('click');
+    await until(() => stopCalls === 2 && cal.phase === 'idle' && !cal.stopOwed);
+    await flushPromises();
+    await nextTick();
+
+    expect(cal.stopOwed).toBe(false);
+    expect(cal.stopFailed).toBe(false);
+    expect(device.calibrationLocked()).toBe(false);
+    expect(toasts().some((x) => x.text === t('calibration.leftStopFailed'))).toBe(false);
+    expect(w.find('.toast__act').exists()).toBe(false);
+    expect(toasts().map((x) => [x.kind, x.text])).toEqual([['success', t('calibration.leftStoppedRetry')]]);
+  });
+
+  it('G-CAL-12a (N32): Cancel with a deep unconfirmed key hides .okline--wait while finishing', async () => {
+    const { device, mock, cal } = await connectGeneric('g60', { calNeverNew: true });
+    const { w } = await mountCalView();
+    await startViaUi(w);
+
+    const k0 = device.keys[0];
+    mock.simulatePress(k0.id, 3.5);
+    await until(() => cal.peakRoute[k0.id] >= 3150);
+    mock.simulatePress(k0.id, 0);
+    await until(() => cal.frame.route[k0.id] === 0 && cal.waitIds.includes(k0.id));
+    await flushPromises();
+    await nextTick();
+
+    // Before Cancel (while running): waiting-for-confirm line is shown
+    expect(cal.phase).toBe('running');
+    expect(w.find('.okline--wait').exists()).toBe(true);
+    expect(w.find('.okline--wait').text()).toBe(t('calibration.waitConfirm', { n: 1 }));
+
+    let releaseTail!: () => void;
+    const origGetProfile = mock.getActiveProfile.bind(mock);
+    vi.spyOn(mock, 'getActiveProfile').mockImplementationOnce(async () => {
+      await new Promise<void>((r) => { releaseTail = r; });
+      return origGetProfile();
+    });
+
+    await actionButton(w, t('calibration.cancel'))!.trigger('click');
+    await until(() => typeof releaseTail === 'function');
+    await flushPromises();
+    await nextTick();
+
+    // During finishing: .okline--wait is gone
+    expect(cal.phase).toBe('finishing');
+    expect(w.find('.okline--wait').exists()).toBe(false);
+    expect(w.text()).not.toContain(t('calibration.waitConfirm', { n: 1 }));
+
+    releaseTail();
+    await until(() => cal.phase === 'idle');
+    await flushPromises();
+  });
+
+  it('G-CAL-12b (N33): Cancel with nothing pressed hides the "no key pressed yet" line while finishing', async () => {
+    const { mock, cal } = await connectGeneric('g60');
+    const { w } = await mountCalView();
+    await startViaUi(w);
+    await flushPromises();
+    await nextTick();
+
+    // Before Cancel (while running): "no key pressed yet" line is shown
+    expect(cal.phase).toBe('running');
+    expect(cal.pressedIds).toEqual([]);
+    expect(w.find('.empty').exists()).toBe(true);
+    expect(w.find('.empty').text()).toBe(t('calibration.noneYet'));
+
+    let releaseTail!: () => void;
+    const origGetProfile = mock.getActiveProfile.bind(mock);
+    vi.spyOn(mock, 'getActiveProfile').mockImplementationOnce(async () => {
+      await new Promise<void>((r) => { releaseTail = r; });
+      return origGetProfile();
+    });
+
+    await actionButton(w, t('calibration.cancel'))!.trigger('click');
+    await until(() => typeof releaseTail === 'function');
+    await flushPromises();
+    await nextTick();
+
+    // During finishing: "no key pressed yet" line is gone
+    expect(cal.phase).toBe('finishing');
+    expect(w.find('.empty').exists()).toBe(false);
+    expect(w.text()).not.toContain(t('calibration.noneYet'));
+
+    releaseTail();
+    await until(() => cal.phase === 'idle');
+    await flushPromises();
+  });
+
+  it('G-CAL-13 (N38): failed poll keeps status 2, sessionNewCount 1 and green key until the generic tail finishes', async () => {
+    const { device, mock, cal } = await connectGeneric('g60');
+    const { w } = await mountCalView();
+    await startViaUi(w);
+
+    const k0 = device.keys[0];
+    mock.simulatePress(k0.id, 3.5);
+    await until(() => cal.frame.status[k0.id] === 2);
+    mock.simulatePress(k0.id, 0);
+    await until(() => cal.frame.route[k0.id] === 0);
+
+    let releaseTail!: () => void;
+    const origGetProfile = mock.getActiveProfile.bind(mock);
+    vi.spyOn(mock, 'getActiveProfile').mockImplementationOnce(async () => {
+      await new Promise<void>((r) => { releaseTail = r; });
+      return origGetProfile();
+    });
+    vi.spyOn(mock, 'getAxisData').mockRejectedValueOnce(new Error('poll read failed'));
+
+    await until(() => cal.phase === 'finishing' && typeof releaseTail === 'function');
+    await flushPromises();
+    await nextTick();
+
+    // While tail is held: status stays 2, sessionNewCount stays 1, key stays green
+    expect(cal.phase).toBe('finishing');
+    expect(cal.frame.status[k0.id]).toBe(2);
+    expect(cal.sessionNewCount).toBe(1);
+    expect(w.findAll('.cs dd')[1].text()).toBe('1');
+    expect(w.find(`[data-key="${k0.id}"] .cap`).attributes('style')).toContain('--led: var(--ok)');
+
+    releaseTail();
+    await until(() => cal.phase === 'idle');
+    await flushPromises();
+    await nextTick();
+
+    // After tail finishes: settled to status 1 and count 0
+    expect(cal.phase).toBe('idle');
+    expect(cal.frame.status[k0.id]).toBe(1);
+    expect(cal.sessionNewCount).toBe(0);
+    expect(cal.lastSaved).toBeNull();
+  });
+
+  it('G-CAL-15 (N37): a failed refresh sets errorFrom "read" and the next good refresh clears both error and errorFrom', async () => {
+    const { mock, cal } = await connectGeneric('g60');
+    vi.spyOn(mock, 'getAxisData').mockRejectedValueOnce(new Error('read failed'));
+
+    await cal.refresh();
+    expect(cal.error).not.toBeNull();
+    expect(cal.errorFrom).toBe('read');
+
+    await cal.refresh();
+    expect(cal.error).toBeNull();
+    expect(cal.errorFrom).toBeNull();
   });
 });

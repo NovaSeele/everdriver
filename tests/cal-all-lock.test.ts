@@ -144,17 +144,24 @@ describe('R8: everything is usable again once a lost stop is answered', () => {
   it('undo comes back too, and the update reason follows the lock alone', async () => {
     const { pinia, device, cal, transport } = await connect('max');
     const { useHistoryStore } = await import('../src/stores/history');
-    const off = await mountPlaces(pinia);
-    vi.spyOn(useHistoryStore(), 'canUndo', 'get').mockReturnValue(true);
+    useHistoryStore().push({ label: 'edit', undo() {}, redo() {} });
+    await mountPlaces(pinia);
+    const undoBtn = document.body.querySelectorAll<HTMLButtonElement>('.top__hist button')[0];
+    expect(undoBtn).toBeDefined();
+    expect(undoBtn.disabled).toBe(false);
     const update = useUpdateStore();
     expect(update.busyReason).toBeNull();
+
     transport.lockCalibration();
     await flushPromises();
     expect(update.busyReason).toBe(t('update.busyCalibration'));
-    expect(off().some((x) => x.startsWith('TopBar'))).toBe(true);
+    expect(undoBtn.disabled).toBe(true);
+    expect(undoBtn.getAttribute('aria-label')).toBe(t('history.disabledCalibrating'));
+
     await transport.stopCalibration();
     await flushPromises();
     expect(update.busyReason).toBeNull();
+    expect(undoBtn.disabled).toBe(false);
     expect(cal.stopOwed).toBe(false);
     expect(device.calibrationLocked()).toBe(false);
   });
